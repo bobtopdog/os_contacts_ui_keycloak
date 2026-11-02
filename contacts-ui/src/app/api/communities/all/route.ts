@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllCommunities } from '@/libs/communityPagesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /** GET /api/communities/all?username=xxx — every community, user's own first */
 export async function GET(request: NextRequest) {
-  const username = request.nextUrl.searchParams.get('username')?.trim() ?? '';
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
+  const username = caller.username;
   if (!username) {
     return NextResponse.json({ error: 'Bad Request', message: 'username is required.' }, { status: 400 });
   }

@@ -215,29 +215,38 @@ export async function deleteMeeting(
   return rows.length > 0;
 }
 
-// Add a document link to a meeting
+// Add a document link to a meeting — only the meeting's owner can.
+// Returns null when the meeting doesn't exist or belongs to someone else.
 export async function addMeetingLink(
   meetingId: string,
-  reference: string
-): Promise<MeetingLink> {
+  reference: string,
+  username: string
+): Promise<MeetingLink | null> {
   const rows = await notesQuery<MeetingLinkRow>(
     `INSERT INTO contact_meeting_links (meeting_id, reference)
-     VALUES ($1, $2)
+     SELECT meeting_id, $2 FROM contact_meetings
+     WHERE meeting_id = $1 AND username = $3
      RETURNING meeting_link_id, meeting_id, reference, created_at`,
-    [meetingId, reference]
+    [meetingId, reference, username]
   );
-  return toMeetingLink(rows[0]);
+  return rows.length ? toMeetingLink(rows[0]) : null;
 }
 
-// Delete a meeting link
+// Delete a meeting link — only from the caller's own meeting
 export async function deleteMeetingLink(
-  meetingLinkId: string
+  meetingId: string,
+  meetingLinkId: string,
+  username: string
 ): Promise<boolean> {
   const rows = await notesQuery<{ meeting_link_id: string }>(
-    `DELETE FROM contact_meeting_links
-     WHERE meeting_link_id = $1
-     RETURNING meeting_link_id`,
-    [meetingLinkId]
+    `DELETE FROM contact_meeting_links l
+     USING contact_meetings m
+     WHERE l.meeting_link_id = $2
+       AND l.meeting_id = $1
+       AND m.meeting_id = l.meeting_id
+       AND m.username = $3
+     RETURNING l.meeting_link_id`,
+    [meetingId, meetingLinkId, username]
   );
   return rows.length > 0;
 }

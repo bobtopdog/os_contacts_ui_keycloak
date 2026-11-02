@@ -35,7 +35,8 @@ export default async function HomePage({ searchParams }: HomeProps) {
   // Search if there's a query OR an organisation filter active {session?.user.name}
   if (query || selectedOrg) {
     try {
-      results = await searchContacts(query, selectedOrg, page);
+      results = await searchLivePeople(query, selectedOrg);
+      //results = await searchContacts(query, selectedOrg, page);
     } catch (err) {
       error = err instanceof Error ? err.message : 'Something went wrong';
     }

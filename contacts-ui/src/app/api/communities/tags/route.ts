@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { addContactTag } from '@/libs/communitiesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -11,6 +12,8 @@ function isValidUuid(value: string): boolean {
  * The user must be a member of the community.
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { contactId?: string; communityId?: string; taggedBy?: string };
   try {
     body = await request.json();
@@ -21,7 +24,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contactId, communityId, taggedBy } = body;
+  const { contactId, communityId } = body;
+  const taggedBy = caller.username;   // from the session, never the request
 
   if (!contactId || !isValidUuid(contactId)) {
     return NextResponse.json(

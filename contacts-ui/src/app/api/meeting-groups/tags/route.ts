@@ -3,6 +3,7 @@ import {
   tagMeeting, getGroupMemberUsernames, getGroupName,
 } from '@/libs/meetingGroupsRepository';
 import { meetingTaggedNotification } from '@/libs/email';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -15,6 +16,8 @@ function isValidUuid(value: string): boolean {
  * group are notified by email.
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { meetingId?: string; groupId?: string; taggedBy?: string };
   try {
     body = await request.json();
@@ -25,7 +28,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { meetingId, groupId, taggedBy } = body;
+  const { meetingId, groupId } = body;
+  const taggedBy = caller.username;   // from the session, never the request
 
   if (!meetingId || !isValidUuid(meetingId)) {
     return NextResponse.json(

@@ -1,12 +1,15 @@
 import { isValidContactId } from '@/libs/contactId';
 import { NextRequest, NextResponse } from 'next/server';
 import { getLinksByContactId } from '@/libs/linksRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /** GET /api/links/:contactId — all links for a contact, with outcome ids */
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ contactId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { contactId } = await params;
   if (!isValidContactId(contactId)) {
     return NextResponse.json(

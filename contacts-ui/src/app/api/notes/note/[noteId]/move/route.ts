@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { moveNote } from '@/libs/notesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -15,6 +16,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ noteId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { noteId } = await params;
 
   if (!isValidUuid(noteId)) {
@@ -34,7 +37,7 @@ export async function POST(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -42,7 +45,7 @@ export async function POST(
   }
 
   try {
-    const moved = await moveNote(noteId, body.username.trim());
+    const moved = await moveNote(noteId, caller.username);
     if (!moved) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'Note not found or you are not the owner.' },

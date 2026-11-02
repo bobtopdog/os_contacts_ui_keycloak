@@ -4,6 +4,7 @@ import {
 } from '@/libs/networkRepository';
 import { getContact } from '@/libs/api';
 import type { NetworkData, NetworkNode, NetworkLink } from '@/types/network';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/network?username=xxx
@@ -13,7 +14,9 @@ import type { NetworkData, NetworkNode, NetworkLink } from '@/types/network';
  *  - per-edge interaction breakdown + last activity
  */
 export async function GET(request: NextRequest) {
-  const username = request.nextUrl.searchParams.get('username')?.trim() ?? '';
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
+  const username = caller.username;
 
   try {
     const [edges, memberCounts, userTeamIds, userPocIds] = await Promise.all([

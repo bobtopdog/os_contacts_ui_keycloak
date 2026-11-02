@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listActiveLookup } from '@/libs/adminLookupRepository';
 import type { LookupKind } from '@/types/adminLookup';
+import { requireUser } from '@/libs/currentUser';
 
 // Public reference endpoint — tags & areas only (teams stay admin-listed).
 // Any authenticated user can read; returns ACTIVE rows only.
@@ -11,6 +12,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ kind: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const rawKind = (await params).kind;
   const kind = (PUBLIC_KINDS as string[]).includes(rawKind)
     ? (rawKind as LookupKind) : null;

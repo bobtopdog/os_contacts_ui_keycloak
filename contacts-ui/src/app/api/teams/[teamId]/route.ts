@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTeamById, getTeamMembers, updateTeamDetails } from '@/libs/teamsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -13,6 +14,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ teamId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { teamId } = await params;
 
   if (!isValidUuid(teamId)) {
@@ -54,6 +57,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ teamId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { teamId } = await params;
 
   if (!isValidUuid(teamId)) {
@@ -73,7 +78,8 @@ export async function PATCH(
     );
   }
 
-  const { username, description = '', intranetUrl = '' } = body;
+  const { description = '', intranetUrl = '' } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(

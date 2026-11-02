@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMeetingCommunityTags, removeMeetingCommunityTag } from '@/libs/communitiesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -13,6 +14,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { meetingId } = await params;
 
   if (!isValidUuid(meetingId)) {
@@ -43,6 +46,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   await params; // tagId in the body identifies the row
 
   let body: { tagId?: string; username?: string };
@@ -55,7 +60,8 @@ export async function DELETE(
     );
   }
 
-  const { tagId, username } = body;
+  const { tagId } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!tagId || !isValidUuid(tagId)) {
     return NextResponse.json(

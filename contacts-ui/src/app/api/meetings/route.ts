@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createMeeting } from '@/libs/meetingsRepository';
 import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
 import { parseAssessment } from '@/libs/meetingAssessmentConfig';
+import { requireUser } from '@/libs/currentUser';
 
 function clampScore(value: unknown): number { 
   const n = parseInt(String(value), 10); 
@@ -14,7 +15,9 @@ function clampScore(value: unknown): number {
  * Body: { contactId, username, meetingDate, title, notes, score1, score2, score3, score4, outcomeId, subOutcomeId  } 
  */ 
 
-export async function POST(request: NextRequest) { 
+export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response; 
   let body: Record<string, unknown>; 
 
   try { 
@@ -25,7 +28,8 @@ export async function POST(request: NextRequest) {
       { status: 400 } 
     ); 
   } 
-  const { contactId, username, meetingDate, title, notes, score1, score2, score3, score4, outcomeId, subOutcomeId } = body;
+  const { contactId, meetingDate, title, notes, score1, score2, score3, score4, outcomeId, subOutcomeId } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!contactId || !isValidContactId(String(contactId))) { 
 

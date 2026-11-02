@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createNote } from '@/libs/ministers/notesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 
 /**
@@ -13,6 +14,8 @@ import { createNote } from '@/libs/ministers/notesRepository';
  * }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { memberId?: number; username?: string; comment?: string };
 
   try {
@@ -24,7 +27,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { memberId, username, comment } = body;
+  const { memberId, comment } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(

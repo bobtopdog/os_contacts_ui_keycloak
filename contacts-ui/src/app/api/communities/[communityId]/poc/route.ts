@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getCommunityPocs, addCommunityPoc, removeCommunityPoc, isCommunityMember,
 } from '@/libs/communityPagesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Ctx = { params: Promise<{ communityId: string }> };
 
 /** GET — list PoCs (anyone) */
 export async function GET(_r: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { communityId } = await params;
   if (!UUID.test(communityId)) return NextResponse.json({ error: 'Bad Request', message: 'Invalid community ID.' }, { status: 400 });
   try {
@@ -18,14 +21,12 @@ export async function GET(_r: NextRequest, { params }: Ctx) {
   }
 }
 
-async function readUsername(request: NextRequest): Promise<string> {
-  try { return ((await request.json()).username as string)?.trim() ?? ''; } catch { return ''; }
-}
-
 /** POST — mark self as PoC (members only). Body: { username } */
-export async function POST(request: NextRequest, { params }: Ctx) {
+export async function POST(_request: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { communityId } = await params;
-  const username = await readUsername(request);
+  const username = caller.username;
   if (!UUID.test(communityId) || !username) return NextResponse.json({ error: 'Bad Request', message: 'communityId and username are required.' }, { status: 400 });
   try {
     if (!(await isCommunityMember(communityId, username))) {
@@ -40,9 +41,11 @@ export async function POST(request: NextRequest, { params }: Ctx) {
 }
 
 /** DELETE — remove self as PoC. Body: { username } */
-export async function DELETE(request: NextRequest, { params }: Ctx) {
+export async function DELETE(_request: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { communityId } = await params;
-  const username = await readUsername(request);
+  const username = caller.username;
   if (!UUID.test(communityId) || !username) return NextResponse.json({ error: 'Bad Request', message: 'communityId and username are required.' }, { status: 400 });
   try {
     await removeCommunityPoc(communityId, username);

@@ -19,13 +19,14 @@ function toNote(row: NoteRow): ContactNote {
   };
 }
 
-export async function getNotesByContactId(contactId: string): Promise<ContactNote[]> {
+/** Private notes: only the given user's own notes for this contact. */
+export async function getNotesByContactId(contactId: string, username: string): Promise<ContactNote[]> {
   const rows = await notesQuery<NoteRow>(
     `SELECT note_id, contact_id, username, comment, created_at
      FROM contact_notes
-     WHERE contact_id = $1
+     WHERE contact_id = $1 AND username = $2
      ORDER BY created_at DESC`,
-    [contactId]
+    [contactId, username]
   );
   return rows.map(toNote);
 }

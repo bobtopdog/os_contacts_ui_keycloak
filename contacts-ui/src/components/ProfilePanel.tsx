@@ -86,14 +86,14 @@ function ProfileCard({ name, username, email, image }: {
             </div>
           </div>
         )}
-        if (isAdmin) {
+        { isAdmin && (
             <div className="d-flex align-items-start gap-3 py-2 border-bottom">
             <span style={{ width: '1.5rem', textAlign: 'center' }}>⚙️</span>
             <div>
               <div className="small"> <Link href="/admin" className="nav-link">Admin</Link></div>
               <div className="fw-medium">Administration page</div>
             </div>
-          </div>
+          </div>)
        }
        <AboutMeCard username={username} />
       </div>

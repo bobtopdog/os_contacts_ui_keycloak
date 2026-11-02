@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMinisterMeetings } from '@/libs/ministerMeetingsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/minister-meetings/:ministerId
@@ -9,6 +10,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ ministerId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { ministerId } = await params;
   const idNum = parseInt(ministerId, 10);
 

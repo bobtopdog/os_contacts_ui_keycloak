@@ -5,6 +5,7 @@ import {
 } from '@/libs/meetingGroupsRepository';
 import { groupChangeAlert } from '@/libs/email';
 import type { GroupRole } from '@/types/meetingGroup';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -19,6 +20,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string; memberId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId, memberId } = await params;
 
   if (!isValidUuid(groupId) || !isValidUuid(memberId)) {
@@ -38,7 +41,7 @@ export async function DELETE(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -46,7 +49,7 @@ export async function DELETE(
   }
 
   try {
-    const result = await removeGroupMember(groupId, memberId, body.username.trim());
+    const result = await removeGroupMember(groupId, memberId, caller.username);
     if (!result.removed) {
       return NextResponse.json(
         {
@@ -61,7 +64,7 @@ export async function DELETE(
     Promise.all([getGroupAdminUsernames(groupId), getGroupName(groupId)])
       .then(([admins, name]) =>
         groupChangeAlert(
-          admins, name, body.username!.trim(),
+          admins, name, caller.username,
           `${result.removedUsername} was removed from the group`
         )
       ).catch(console.error);
@@ -85,6 +88,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string; memberId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId, memberId } = await params;
 
   if (!isValidUuid(groupId) || !isValidUuid(memberId)) {
@@ -106,7 +111,7 @@ export async function PATCH(
 
   const role: GroupRole = body.role === 'admin' ? 'admin' : 'viewer';
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -114,7 +119,7 @@ export async function PATCH(
   }
 
   try {
-    const result = await setMemberRole(groupId, memberId, body.username.trim(), role);
+    const result = await setMemberRole(groupId, memberId, caller.username, role);
     if (!result.updated) {
       return NextResponse.json(
         {
@@ -129,7 +134,7 @@ export async function PATCH(
     Promise.all([getGroupAdminUsernames(groupId), getGroupName(groupId)])
       .then(([admins, name]) =>
         groupChangeAlert(
-          admins, name, body.username!.trim(),
+          admins, name, caller.username,
           `${result.username}'s role was changed to ${role}`
         )
       ).catch(console.error);

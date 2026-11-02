@@ -4,6 +4,7 @@ import {
 } from '@/libs/meetingGroupsRepository';
 import { groupChangeAlert } from '@/libs/email';
 import type { GroupRole } from '@/types/meetingGroup';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -18,6 +19,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId } = await params;
 
   if (!isValidUuid(groupId)) {
@@ -37,7 +40,8 @@ export async function POST(
     );
   }
 
-  const { requestingUser, newUsername } = body;
+  const { newUsername } = body;
+  const requestingUser = caller.username;   // from the session, never the request
   const role: GroupRole = body.role === 'admin' ? 'admin' : 'viewer';
 
   if (!requestingUser?.trim() || !newUsername?.trim()) {

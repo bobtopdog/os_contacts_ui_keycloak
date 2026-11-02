@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateMinisterMeeting, deleteMinisterMeeting } from '@/libs/ministerMeetingsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -14,6 +15,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { meetingId } = await params;
 
   if (!isValidUuid(meetingId)) {
@@ -33,7 +36,8 @@ export async function PATCH(
     );
   }
 
-  const { username, meetingDate, title, comments = '' } = body;
+  const { meetingDate, title, comments = '' } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(
@@ -88,6 +92,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { meetingId } = await params;
 
   if (!isValidUuid(meetingId)) {
@@ -107,7 +113,7 @@ export async function DELETE(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -115,7 +121,7 @@ export async function DELETE(
   }
 
   try {
-    const deleted = await deleteMinisterMeeting(meetingId, body.username.trim());
+    const deleted = await deleteMinisterMeeting(meetingId, caller.username);
     if (!deleted) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'Meeting not found or you are not the author.' },

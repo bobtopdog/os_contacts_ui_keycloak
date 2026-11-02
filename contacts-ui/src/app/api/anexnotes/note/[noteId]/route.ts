@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateNote, deleteNote } from '@/libs/anexNotesRepository';
 import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
+import { requireUser } from '@/libs/currentUser';
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
@@ -15,6 +16,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ noteId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { noteId } = await params;
 
   if (!isValidUuid(noteId)) {
@@ -34,7 +37,8 @@ export async function PATCH(
     );
   }
 
-  const { username, comment, outcomeId, subOutcomeId } = body;
+  const { comment, outcomeId, subOutcomeId } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(
@@ -89,6 +93,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ noteId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { noteId } = await params;
 
   if (!isValidUuid(noteId)) {
@@ -108,7 +114,7 @@ export async function DELETE(
     );
   }
 
-  const { username } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(

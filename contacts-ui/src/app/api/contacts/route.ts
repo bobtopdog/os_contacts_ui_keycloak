@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { searchLivePeople, LiveAuthError } from '@/libs/liveContactsServer';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/contacts?q=David&organisation=<org uuid>
@@ -8,6 +9,8 @@ import { searchLivePeople, LiveAuthError } from '@/libs/liveContactsServer';
  * applies. Response keeps the app's { data, pagination } shape.
  */
 export async function GET(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const q = request.nextUrl.searchParams.get('q') ?? '';
   const organisation = request.nextUrl.searchParams.get('organisation') ?? '';
 

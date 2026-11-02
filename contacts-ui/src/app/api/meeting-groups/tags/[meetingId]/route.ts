@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMeetingTags, removeMeetingTag } from '@/libs/meetingGroupsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -13,6 +14,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { meetingId } = await params;
 
   if (!isValidUuid(meetingId)) {
@@ -43,6 +46,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   await params; // meetingId not needed — tagId identifies the row
 
   let body: { tagId?: string; username?: string };
@@ -61,7 +66,7 @@ export async function DELETE(
       { status: 400 }
     );
   }
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -69,7 +74,7 @@ export async function DELETE(
   }
 
   try {
-    const removed = await removeMeetingTag(body.tagId, body.username.trim());
+    const removed = await removeMeetingTag(body.tagId, caller.username);
     if (!removed) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'You can only remove tags you created.' },

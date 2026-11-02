@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserCommunities, createCommunity } from '@/libs/communitiesRepository';
 //import { getUserCommunities } from '@/libs/communitiesRepository';
 import { createCommunityWithGroup } from '@/libs/communityPagesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/communities?username=xxx
  * Returns communities the user belongs to.
  */
 export async function GET(request: NextRequest) {
-  const username = request.nextUrl.searchParams.get('username');
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
+  const username = caller.username;
 
   if (!username?.trim()) {
     return NextResponse.json(
@@ -34,6 +37,8 @@ export async function GET(request: NextRequest) {
  * Body: { name, description, username }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { name?: string; description?: string; username?: string };
   try {
     body = await request.json();
@@ -44,7 +49,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { name, description = '', username } = body;
+  const { name, description = '' } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!name?.trim()) {
     return NextResponse.json(

@@ -49,10 +49,11 @@ async session({ session, token }) {
 
 const handler = NextAuth(authOptions); 
 export { handler as GET, handler as POST };
+/* 
 
-
-/* import NextAuth, { AuthOptions } from 'next-auth';
+import NextAuth, { AuthOptions } from 'next-auth';
 import KeycloakProvider from 'next-auth/providers/keycloak';
+import { keepKeycloakTokenFresh } from '@/libs/authTokenCallbacks';
 
 export const authOptions: AuthOptions = {
   providers: [
@@ -69,9 +70,9 @@ export const authOptions: AuthOptions = {
     }),
   ],
 
-  pages: {
+   pages: {
     signIn: '/auth/signin',
-    },
+    }, 
 
   callbacks: {
     // Pull the preferred_username (or email) from the Keycloak token
@@ -79,6 +80,13 @@ export const authOptions: AuthOptions = {
     async jwt({ token, account, profile }) {
       if (account && profile) {
         // Keycloak exposes preferred_username on the profile
+        const p = profile as Record<string, unknown>;
+        token.username = (p.preferred_username as string) ?? profile.email ?? token.email ?? 'unknown';
+        token.roles = (p.realm_access as { roles?: string[] } | undefined)?.roles ?? [];
+        token.groups = (p.groups as string[]) ?? [];
+        token.rawClaims = p;
+        
+         
         token.username =
           (profile as Record<string, unknown>).preferred_username as string
           ?? profile.email
@@ -87,7 +95,7 @@ export const authOptions: AuthOptions = {
 
         token.rawClaims = profile as Record<string, unknown>; //Store all. raw claims
 
-        token.accessToken = account.access_token; // Stores the access token for API calls
+       token.accessToken = account.access_token; // Stores the access token for API calls
 
         token.refreshToken = account.refresh_token; //Stores refresh token for later use
 
@@ -99,17 +107,17 @@ export const authOptions: AuthOptions = {
 
       if (!token.refreshToken) {
         return { ...token, error: 'RefreshTokenMissing'};
-      }
+      
 
       try {
         const url = `${process.env.KEYCLOAK_ISSUER}/protocol/openid-connect/token`;
           const response = await fetch(url, {
             method: 'post',
-            headers: {'Content-Type': 'application/x-www-form-urlencoded'}
-            body: new URLSearchPArams({
-              client_id process.env.KEYCLOAK_CLIENT_ID!,
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: new URLSearchParams({
+              client_id: process.env.KEYCLOAK_CLIENT_ID!,
               client_secret: process.env.KEYCLOAK_CLIENT_SECRET!,
-              grant_type: 'refresh_token'
+              grant_type: 'refresh_token',
               refresh_token: token.refreshToken as string,
             }),
           });
@@ -120,28 +128,30 @@ export const authOptions: AuthOptions = {
         }
         
 
-      }
+      } catch (error) {
+        console.error('Error refreshing access token', error);
+        return { ...token, error: 'RefreshAccessTokenError' };
 
       }
-      return token;
+      }
+    }
+    return keepKeycloakTokenFresh(token, account);
     },
 
     async session({ session, token }) {
       // Expose username on the session object // @ts-expect-error — extending the default session type
       session.user = {
         ...session.user,
-        
         username: token.username as string,
+        roles: (token.roles as string[]) ?? [],
+        groups: (token.groups as string[]) ?? [],
+        rawClaims: (token.rawClaims as Record<string, unknown>) ?? {},
       };
       return session;
     },
-  },
-
-  pages: {
-    signIn: '/auth/signin',   // optional custom sign-in page
   },
 };
 
 const handler = NextAuth(authOptions);
 export { handler as GET, handler as POST };
- */
+  */

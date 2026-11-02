@@ -8,6 +8,8 @@ declare module 'next-auth' {
       image?: string | null;
       username: string;
       roles: string[];
+      groups: string[];
+      rawClaims?: Record<string, unknown>;
     };
     //rawClaims?: Record<string, unknown>;
   }

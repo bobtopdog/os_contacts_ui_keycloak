@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { DirectoryUser } from '@/types/directory';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/users/:username/directory
@@ -12,6 +13,8 @@ import type { DirectoryUser } from '@/types/directory';
  *   DIRECTORY_API_TOKEN     optional bearer token
  */
 export async function GET(_r: NextRequest, { params }: { params: Promise<{ username: string }> }) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const u = decodeURIComponent((await params).username).trim();
   if (!u || !/^[A-Za-z0-9._-]+$/.test(u)) {
     return NextResponse.json({ error: 'Bad Request', message: 'Invalid username.' }, { status: 400 });

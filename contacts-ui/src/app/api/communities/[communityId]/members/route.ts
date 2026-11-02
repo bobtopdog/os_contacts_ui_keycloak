@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { addCommunityMember } from '@/libs/communitiesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -14,6 +15,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ communityId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { communityId } = await params;
 
   if (!isValidUuid(communityId)) {
@@ -33,7 +36,8 @@ export async function POST(
     );
   }
 
-  const { requestingUser, newMemberUsername } = body;
+  const { newMemberUsername } = body;
+  const requestingUser = caller.username;   // from the session, never the request
 
   if (!requestingUser?.trim()) {
     return NextResponse.json(

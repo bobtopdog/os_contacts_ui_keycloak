@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deleteDocument } from '@/libs/documentsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -14,6 +15,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ documentId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { documentId } = await params;
 
   if (!isValidUuid(documentId)) {
@@ -33,7 +36,7 @@ export async function DELETE(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -41,7 +44,7 @@ export async function DELETE(
   }
 
   try {
-    const deleted = await deleteDocument(documentId, body.username.trim());
+    const deleted = await deleteDocument(documentId, caller.username);
 
     if (!deleted) {
       return NextResponse.json(

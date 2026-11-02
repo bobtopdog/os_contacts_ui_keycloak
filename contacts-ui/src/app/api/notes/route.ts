@@ -1,6 +1,7 @@
 import { isValidContactId } from '@/libs/contactId';
 import { NextRequest, NextResponse } from 'next/server';
 import { createNote } from '@/libs/notesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * POST /api/notes
@@ -13,6 +14,8 @@ import { createNote } from '@/libs/notesRepository';
  * }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { contactId?: string; username?: string; comment?: string };
 
   try {
@@ -24,7 +27,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contactId, username, comment } = body;
+  const { contactId, comment } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!contactId || !isValidContactId(contactId)) {
     return NextResponse.json(

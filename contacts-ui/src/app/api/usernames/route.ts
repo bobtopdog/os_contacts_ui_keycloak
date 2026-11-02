@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { notesQuery } from '@/libs/notesDb';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/usernames?q=par
@@ -16,6 +17,8 @@ import { notesQuery } from '@/libs/notesDb';
  *   ) u WHERE username ILIKE $1 ORDER BY username LIMIT 10
  */
 export async function GET(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const q = request.nextUrl.searchParams.get('q')?.trim() ?? '';
 
   if (q.length < 2) {

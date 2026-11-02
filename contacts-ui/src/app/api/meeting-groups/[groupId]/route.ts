@@ -4,6 +4,7 @@ import {
   getGroupAdminUsernames, getGroupName,
 } from '@/libs/meetingGroupsRepository';
 import { groupChangeAlert } from '@/libs/email';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -17,6 +18,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ groupId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId } = await params;
 
   if (!isValidUuid(groupId)) {
@@ -47,6 +50,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId } = await params;
 
   if (!isValidUuid(groupId)) {
@@ -66,7 +71,8 @@ export async function PATCH(
     );
   }
 
-  const { username, name } = body;
+  const { name } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim() || !name?.trim()) {
     return NextResponse.json(
@@ -115,6 +121,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId } = await params;
 
   if (!isValidUuid(groupId)) {
@@ -134,7 +142,7 @@ export async function DELETE(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -142,7 +150,7 @@ export async function DELETE(
   }
 
   try {
-    const deleted = await deleteGroup(groupId, body.username.trim());
+    const deleted = await deleteGroup(groupId, caller.username);
     if (!deleted) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'Only the creator can delete this group.' },

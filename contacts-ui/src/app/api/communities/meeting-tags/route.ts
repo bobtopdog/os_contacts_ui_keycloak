@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { tagMeetingWithCommunity } from '@/libs/communitiesRepository';
 import { notifyCommunityGroupOfMeeting } from '@/libs/communityNotify';
 import { notesQuery } from '@/libs/notesDb';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -14,6 +15,8 @@ function isValidUuid(value: string): boolean {
  * No email notifications for community tags (unlike meeting groups).
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { meetingId?: string; communityId?: string; taggedBy?: string };
   try {
     body = await request.json();
@@ -24,7 +27,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { meetingId, communityId, taggedBy } = body;
+  const { meetingId, communityId } = body;
+  const taggedBy = caller.username;   // from the session, never the request
 
   if (!meetingId || !isValidUuid(meetingId)) {
     return NextResponse.json(

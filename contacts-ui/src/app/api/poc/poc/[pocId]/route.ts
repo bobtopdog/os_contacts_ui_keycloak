@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deletePoc, createPoc } from '@/libs/pocRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -15,6 +16,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ pocId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { pocId } = await params;
 
   if (!isValidUuid(pocId)) {
@@ -34,7 +37,7 @@ export async function DELETE(
     );
   }
 
-  const { username } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(
@@ -76,6 +79,8 @@ export async function DELETE(
  * Returns 409 Conflict if the user has already posted a note for this contact.
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { contactId?: string; username?: string; details?: string };
 
   try {
@@ -87,7 +92,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contactId, username, details } = body;
+  const { contactId, details } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!contactId || !isValidUuid(contactId)) {
     return NextResponse.json(

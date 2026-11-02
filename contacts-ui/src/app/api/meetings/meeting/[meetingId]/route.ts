@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { updateMeeting, deleteMeeting } from '@/libs/meetingsRepository';
 import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
 import { parseAssessment } from '@/libs/meetingAssessmentConfig';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -20,6 +21,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { meetingId } = await params;
 
   if (!isValidUuid(meetingId)) {
@@ -36,7 +39,8 @@ export async function PATCH(
     return NextResponse.json({ error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
   }
 
-  const { username, meetingDate, title, notes, score1, score2, score3, score4, outcomeId, subOutcomeId  } = body;
+  const { meetingDate, title, notes, score1, score2, score3, score4, outcomeId, subOutcomeId } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username || String(username).trim() === '') {
     return NextResponse.json({ error: 'Bad Request', message: 'username is required.' }, { status: 400 });
@@ -96,6 +100,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ meetingId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { meetingId } = await params;
 
   if (!isValidUuid(meetingId)) {
@@ -112,12 +118,12 @@ export async function DELETE(
     return NextResponse.json({ error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json({ error: 'Bad Request', message: 'username is required.' }, { status: 400 });
   }
 
   try {
-    const deleted = await deleteMeeting(meetingId, body.username.trim());
+    const deleted = await deleteMeeting(meetingId, caller.username);
     if (!deleted) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'Meeting not found or you are not the author.' },

@@ -2,6 +2,7 @@ import { isValidContactId } from '@/libs/contactId';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLink } from '@/libs/linksRepository';
 import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
+import { requireUser } from '@/libs/currentUser';
 
 
 /**
@@ -9,6 +10,8 @@ import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
  * Body: { contactId, username, reference, label, outcomeId?, subOutcomeId? }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: {
     contactId?: string; username?: string; reference?: string; label?: string; outcomeId?: number | null ; subOutcomeId?: number | null ;
   };
@@ -20,7 +23,7 @@ export async function POST(request: NextRequest) {
   }
 
   const contactId = body.contactId ?? '';
-  const username = body.username?.trim() ?? '';
+  const username = caller.username;
   const reference = body.reference?.trim() ?? '';
   const label = body.label?.trim() ?? '';
 

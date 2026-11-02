@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createMinisterMeeting } from '@/libs/ministerMeetingsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * POST /api/minister-meetings
  * Body: { ministerId, username, meetingDate, title, comments }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: {
     ministerId?: number | string;
     username?: string;
@@ -23,7 +26,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { ministerId, username, meetingDate, title, comments = '' } = body;
+  const { ministerId, meetingDate, title, comments = '' } = body;
+  const username = caller.username;   // from the session, never the request
 
   const ministerIdNum = parseInt(String(ministerId), 10);
   if (isNaN(ministerIdNum) || ministerIdNum <= 0) {

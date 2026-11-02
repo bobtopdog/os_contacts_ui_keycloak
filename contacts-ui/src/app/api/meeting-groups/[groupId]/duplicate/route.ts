@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { duplicateMeetingGroup } from '@/libs/meetingGroupsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -15,6 +16,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId } = await params;
 
   if (!isValidUuid(groupId)) {
@@ -34,7 +37,7 @@ export async function POST(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -42,7 +45,7 @@ export async function POST(
   }
 
   try {
-    const copy = await duplicateMeetingGroup(groupId, body.username.trim());
+    const copy = await duplicateMeetingGroup(groupId, caller.username);
     if (!copy) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'You must be a member of the group to duplicate it.' },

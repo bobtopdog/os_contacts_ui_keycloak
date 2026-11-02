@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createTag } from '@/libs/tagsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -16,6 +17,8 @@ function isValidUuid(value: string): boolean {
  * }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { contactId?: string; username?: string; tag?: string };
 
   try {
@@ -27,7 +30,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contactId, username, tag } = body;
+  const { contactId, tag } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!contactId || !isValidUuid(contactId)) {
     return NextResponse.json(

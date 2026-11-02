@@ -9,6 +9,7 @@ import {
   isValidCategory,
   DOCUMENT_CATEGORIES,
 } from '@/libs/documentConfig';
+import { requireUser } from '@/libs/currentUser';
 
 // Disable Next.js default 4MB body limit so we can handle up to 2MB ourselves
 /* export const config = {
@@ -20,6 +21,8 @@ import {
  * Multipart form data: contactId, username, category, file
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let formData: FormData;
   try {
     formData = await request.formData();
@@ -31,7 +34,7 @@ export async function POST(request: NextRequest) {
   }
 
   const contactId = formData.get('contactId') as string;
-  const username = formData.get('username') as string;
+  const username = caller.username;
   const category = formData.get('category') as string;
   const file = formData.get('file') as File | null;
   const outcomeId = formData.get('outcomeId') as string | null;

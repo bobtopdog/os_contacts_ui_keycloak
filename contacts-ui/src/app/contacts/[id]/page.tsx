@@ -1,6 +1,8 @@
 import Link from 'next/link';
 
 import { getContact } from '@/libs/api';
+import { getLiveProfile, LiveAuthError } from '@/libs/liveContactsServer';
+import { redirect } from 'next/navigation';   // alongside notFound
 import { notFound } from 'next/navigation';
 import ContactNotes from '@/components/ContactNotes';
 import ContactPoc from '@/components/ContactPoc'
@@ -48,13 +50,14 @@ function initials(name: string): string {
 export default async function ContactDetailPage({ params }: Props) {
   const { id } = await params;
 
-  let contact;
-  try {
-    contact = await getContact(id);
-  } catch (err) {
-    if (err instanceof Error && err.message === 'Contact not found') notFound();
-    throw err;
-  }
+let contact;
+try {
+  contact = await getLiveProfile(id);
+} catch (err) {
+  if (err instanceof LiveAuthError) redirect('/api/auth/signin');   // token problem → sign in again
+  throw err;
+}
+if (!contact) notFound();
 
   return (
     <>

@@ -1,15 +1,19 @@
 import { isValidContactId } from '@/libs/contactId';
 import { NextRequest, NextResponse } from 'next/server';
 import { getNotesByContactId } from '@/libs/notesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/notes/:contactId
- * Returns all notes for a given contact from the notes database, newest first.
+ * Returns the signed-in user's OWN private notes for a contact, newest first.
+ * Other users' notes are never returned (filtered in SQL).
  */
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ contactId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { contactId } = await params;
 
   if (!isValidContactId(contactId)) {
@@ -20,7 +24,7 @@ export async function GET(
   }
 
   try {
-    const notes = await getNotesByContactId(contactId);
+    const notes = await getNotesByContactId(contactId, caller.username);
     return NextResponse.json({ data: notes });
   } catch (err) {
     console.error(`GET /api/notes/${contactId} error:`, err);

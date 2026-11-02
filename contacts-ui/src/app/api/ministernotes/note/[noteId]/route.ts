@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateNote, deleteNote } from '@/libs/ministers/notesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 
 /**
@@ -12,6 +13,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ noteId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { noteId } = await params;
 
 
@@ -26,7 +29,8 @@ export async function PATCH(
     );
   }
 
-  const { username, comment } = body;
+  const { comment } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(
@@ -71,6 +75,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ noteId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { noteId } = await params;
 
   let body: { username?: string };
@@ -83,7 +89,7 @@ export async function DELETE(
     );
   }
 
-  const { username } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(

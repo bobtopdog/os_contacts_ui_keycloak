@@ -1,6 +1,7 @@
 import { isValidContactId } from '@/libs/contactId';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAreaByContactId } from '@/libs/areasRepository';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * GET /api/notes/:contactId
@@ -10,6 +11,8 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ contactId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { contactId } = await params;
 
   if (!isValidContactId(contactId)) {

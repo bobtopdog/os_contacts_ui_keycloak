@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateLink, deleteLink } from '@/libs/linksRepository';
 import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
+import { requireUser } from '@/libs/currentUser';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Ctx = { params: Promise<{ linkId: string }> };
@@ -15,6 +16,8 @@ type Ctx = { params: Promise<{ linkId: string }> };
  * exactly what was happening before (patchLink never sent them).
  */
 export async function PATCH(request: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { linkId } = await params;
   if (!UUID.test(linkId)) {
     return NextResponse.json(
@@ -32,7 +35,7 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
       { error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
   }
 
-  const username = body.username?.trim() ?? '';
+  const username = caller.username;
   const reference = body.reference?.trim() ?? '';
   const label = body.label?.trim() ?? '';
 
@@ -73,6 +76,8 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
 
 /** DELETE /api/links/link/:linkId — Body: { username } (unchanged) */
 export async function DELETE(request: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { linkId } = await params;
   if (!UUID.test(linkId)) {
     return NextResponse.json(

@@ -3,6 +3,7 @@ import {
   getGroupMembers, getGroupName, isGroupMember,
 } from '@/libs/meetingGroupsRepository';
 import { usernameToEmail } from '@/libs/email';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -23,8 +24,10 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ groupId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { groupId } = await params;
-  const username = request.nextUrl.searchParams.get('username');
+  const username = caller.username;
 
   if (!isValidUuid(groupId)) {
     return NextResponse.json(

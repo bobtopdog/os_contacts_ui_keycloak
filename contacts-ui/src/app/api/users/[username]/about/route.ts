@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { getAboutMe, upsertAboutMe } from '@/libs/userProfileRepository';
+import { requireUser } from '@/libs/currentUser';
 
 const MAX_LENGTH = 2000;
 type Ctx = { params: Promise<{ username: string }> };
 
 /** GET /api/users/:username/about */
 export async function GET(_r: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const u = decodeURIComponent((await params).username).trim();
   if (!u) return NextResponse.json({ error: 'Bad Request', message: 'username is required.' }, { status: 400 });
   try {
@@ -24,10 +25,10 @@ export async function GET(_r: NextRequest, { params }: Ctx) {
  * not a body field, since this is personal content.
  */
 export async function PUT(request: NextRequest, { params }: Ctx) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const u = decodeURIComponent((await params).username).trim();
-  const session = await getServerSession(authOptions);
-  const me = (session?.user as { username?: string } | undefined)?.username;
-  if (!me || me !== u) {
+  if (caller.username.toLowerCase() !== u.toLowerCase()) {
     return NextResponse.json({ error: 'Forbidden', message: 'You can only edit your own profile.' }, { status: 403 });
   }
 
@@ -39,7 +40,7 @@ export async function PUT(request: NextRequest, { params }: Ctx) {
   }
 
   try {
-    await upsertAboutMe(u, aboutMe);
+    await upsertAboutMe(caller.username, aboutMe);
     return NextResponse.json({ data: { username: u, aboutMe } });
   } catch (err) {
     console.error('PUT about error:', err);

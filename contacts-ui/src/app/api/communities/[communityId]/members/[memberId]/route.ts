@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { removeCommunityMember } from '@/libs/communitiesRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -14,6 +15,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ communityId: string; memberId: string }> }
 ) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   const { communityId, memberId } = await params;
 
   if (!isValidUuid(communityId) || !isValidUuid(memberId)) {
@@ -33,7 +36,7 @@ export async function DELETE(
     );
   }
 
-  if (!body.username?.trim()) {
+  if (!caller.username) {
     return NextResponse.json(
       { error: 'Bad Request', message: 'username is required.' },
       { status: 400 }
@@ -41,7 +44,7 @@ export async function DELETE(
   }
 
   try {
-    const removed = await removeCommunityMember(communityId, memberId, body.username.trim());
+    const removed = await removeCommunityMember(communityId, memberId, caller.username);
     if (!removed) {
       return NextResponse.json(
         {

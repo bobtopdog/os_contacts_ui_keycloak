@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllTeams, getUserTeams, addUserTeam } from '@/libs/teamsRepository';
+import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -10,7 +11,9 @@ function isValidUuid(value: string): boolean {
  * Returns all available teams + the user's current team memberships.
  */
 export async function GET(request: NextRequest) {
-  const username = request.nextUrl.searchParams.get('username');
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
+  const username = caller.username;
 
   if (!username?.trim()) {
     return NextResponse.json(
@@ -40,6 +43,8 @@ export async function GET(request: NextRequest) {
  * Body: { username, teamId, isPrimary }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { username?: string; teamId?: string; isPrimary?: boolean };
 
   try {
@@ -51,7 +56,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { username, teamId, isPrimary = false } = body;
+  const { teamId, isPrimary = false } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!username?.trim()) {
     return NextResponse.json(

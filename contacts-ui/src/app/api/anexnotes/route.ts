@@ -2,6 +2,7 @@ import { isValidContactId } from '@/libs/contactId';
 import { NextRequest, NextResponse } from 'next/server';
 import { createNote } from '@/libs/anexNotesRepository';
 import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
+import { requireUser } from '@/libs/currentUser';
 
 /**
  * POST /api/notes
@@ -14,6 +15,8 @@ import { parseOutcome, isOutcomeFkError } from '@/libs/outcomeValidation';
  * }
  */
 export async function POST(request: NextRequest) {
+  const caller = await requireUser();
+  if ('response' in caller) return caller.response;
   let body: { contactId?: string; username?: string; comment?: string; outcomeId?: number | null ; subOutcomeId?: number | null };
 
   try {
@@ -25,7 +28,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contactId, username, comment, outcomeId, subOutcomeId } = body;
+  const { contactId, comment, outcomeId, subOutcomeId } = body;
+  const username = caller.username;   // from the session, never the request
 
   if (!contactId || !isValidContactId(contactId)) {
     return NextResponse.json(
