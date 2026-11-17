@@ -17,6 +17,7 @@ export async function createCommunity(payload: {
   name: string;
   description: string;
   username: string;
+  classification?: string;   // code from libs/communityConfig.ts; defaults to open
 }): Promise<Community> {
   const res = await fetch(`${NOTES_API}/api/communities`, {
     method: 'POST',

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getContactIdsByCommunity } from '@/libs/communitiesRepository';
+import { requireCommunityView } from '@/libs/communityGuard';
 import { requireUser } from '@/libs/currentUser';
 
 function isValidUuid(value: string): boolean {
@@ -17,6 +18,8 @@ export async function GET(
   const caller = await requireUser();
   if ('response' in caller) return caller.response;
   const { communityId } = await params;
+  const gate = await requireCommunityView(communityId, caller.username);
+  if ('response' in gate) return gate.response;
 
   if (!isValidUuid(communityId)) {
     return NextResponse.json(

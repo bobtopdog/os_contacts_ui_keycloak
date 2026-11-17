@@ -8,7 +8,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   // Create once to preserve cache across HMR in dev
   const [client] = useState(() => new QueryClient());
   return (
-    <SessionProvider>
+    <SessionProvider refetchInterval={4 * 60} refetchOnWindowFocus>
     <QueryClientProvider client={client}>
       {children}
       <ReactQueryDevtools initialIsOpen={false} />

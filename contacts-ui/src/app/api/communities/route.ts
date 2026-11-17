@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserCommunities, createCommunity } from '@/libs/communitiesRepository';
 //import { getUserCommunities } from '@/libs/communitiesRepository';
 import { createCommunityWithGroup } from '@/libs/communityPagesRepository';
+import { isValidClassification, DEFAULT_CLASSIFICATION } from '@/libs/communityConfig';
 import { requireUser } from '@/libs/currentUser';
 
 /**
@@ -34,12 +35,12 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/communities
- * Body: { name, description, username }
+ * Body: { name, description, classification? }  (classification defaults to open)
  */
 export async function POST(request: NextRequest) {
   const caller = await requireUser();
   if ('response' in caller) return caller.response;
-  let body: { name?: string; description?: string; username?: string };
+  let body: { name?: string; description?: string; classification?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -65,9 +66,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const classification = body.classification ?? DEFAULT_CLASSIFICATION;
+  if (!isValidClassification(classification)) {
+    return NextResponse.json(
+      { error: 'Bad Request', message: 'classification is not valid.' },
+      { status: 400 }
+    );
+  }
+
   try {
     //const community = await createCommunity(name.trim(), description.trim(), username.trim());
-    const community = await createCommunityWithGroup(name.trim(), description.trim(), username.trim());
+    const community = await createCommunityWithGroup(name.trim(), description.trim(), username.trim(), classification);
     return NextResponse.json({ data: community }, { status: 201 });
   } catch (err) {
     console.error('POST /api/communities error:', err);

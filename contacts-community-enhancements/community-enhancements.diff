@@ -1,0 +1,2315 @@
+diff -ruN base/app/api/communities/[communityId]/contacts/route.ts src/app/api/communities/[communityId]/contacts/route.ts
+--- base/app/api/communities/[communityId]/contacts/route.ts	2026-11-14 17:43:05.733180533 +0000
++++ src/app/api/communities/[communityId]/contacts/route.ts	2026-11-14 17:44:54.335085402 +0000
+@@ -1,5 +1,6 @@
+ import { NextRequest, NextResponse } from 'next/server';
+ import { getContactIdsByCommunity } from '@/libs/communitiesRepository';
++import { requireCommunityView } from '@/libs/communityGuard';
+ import { requireUser } from '@/libs/currentUser';
+ 
+ function isValidUuid(value: string): boolean {
+@@ -17,6 +18,8 @@
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+ 
+   if (!isValidUuid(communityId)) {
+     return NextResponse.json(
+diff -ruN base/app/api/communities/[communityId]/documents/route.ts src/app/api/communities/[communityId]/documents/route.ts
+--- base/app/api/communities/[communityId]/documents/route.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/app/api/communities/[communityId]/documents/route.ts	2026-11-14 17:46:05.183760018 +0000
+@@ -0,0 +1,77 @@
++import { NextRequest, NextResponse } from 'next/server';
++import { getCommunityDocuments, createCommunityDocument } from '@/libs/communityFilesRepository';
++import {
++  MAX_FILE_SIZE_BYTES, isAllowedMimeType, isAllowedExtension,
++  isValidCategory, DOCUMENT_CATEGORIES,
++} from '@/libs/documentConfig';
++import { requireCommunityView, requireCommunityMember } from '@/libs/communityGuard';
++import { requireUser } from '@/libs/currentUser';
++
++type Ctx = { params: Promise<{ communityId: string }> };
++
++/** GET — list documents, without the file bytes (open: anyone; closed: members only). */
++export async function GET(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++
++  try {
++    return NextResponse.json({ data: await getCommunityDocuments(communityId) });
++  } catch (err) {
++    console.error('GET community documents error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
++
++/** POST — upload (members only). Multipart form data: category, file. */
++export async function POST(request: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunityMember(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++
++  let formData: FormData;
++  try { formData = await request.formData(); } catch {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid form data' }, { status: 400 });
++  }
++
++  const category = formData.get('category');
++  const file = formData.get('file');
++
++  if (typeof category !== 'string' || !isValidCategory(category)) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: `A valid category is required. Accepted: ${DOCUMENT_CATEGORIES.join(', ')}.` },
++      { status: 400 });
++  }
++  if (!(file instanceof File)) {
++    return NextResponse.json({ error: 'Bad Request', message: 'No file provided.' }, { status: 400 });
++  }
++  if (file.size === 0) {
++    return NextResponse.json({ error: 'Bad Request', message: 'The file is empty.' }, { status: 400 });
++  }
++  if (file.size > MAX_FILE_SIZE_BYTES) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: `File exceeds the 2MB limit (${(file.size / 1024 / 1024).toFixed(1)}MB).` },
++      { status: 400 });
++  }
++  // Same rule as contact documents: accepted by MIME type or by extension
++  if (!isAllowedMimeType(file.type) && !isAllowedExtension(file.name)) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: 'File type not allowed. Accepted: PDF, Word, Excel, MSG, EML.' },
++      { status: 400 });
++  }
++
++  try {
++    const buffer = Buffer.from(await file.arrayBuffer());
++    const document = await createCommunityDocument(
++      communityId, caller.username, file.name.slice(0, 255),
++      file.type || 'application/octet-stream', file.size, category, buffer);
++    return NextResponse.json({ data: document }, { status: 201 });
++  } catch (err) {
++    console.error('POST community document error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
+diff -ruN base/app/api/communities/[communityId]/headlines/route.ts src/app/api/communities/[communityId]/headlines/route.ts
+--- base/app/api/communities/[communityId]/headlines/route.ts	2026-11-14 17:43:05.733209719 +0000
++++ src/app/api/communities/[communityId]/headlines/route.ts	2026-11-14 17:44:54.337691895 +0000
+@@ -1,15 +1,18 @@
+ import { NextRequest, NextResponse } from 'next/server';
+ import { getCommunityHeadlines, createCommunityHeadline, isCommunityMember } from '@/libs/communityPagesRepository';
++import { requireCommunityView } from '@/libs/communityGuard';
+ import { requireUser } from '@/libs/currentUser';
+ 
+ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ type Ctx = { params: Promise<{ communityId: string }> };
+ 
+-/** GET — all headlines (anyone can read) */
++/** GET — all headlines (open: anyone; closed: members only) */
+ export async function GET(_r: NextRequest, { params }: Ctx) {
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+   if (!UUID.test(communityId)) return NextResponse.json({ error: 'Bad Request', message: 'Invalid community ID.' }, { status: 400 });
+   try {
+     return NextResponse.json({ data: await getCommunityHeadlines(communityId) });
+diff -ruN base/app/api/communities/[communityId]/join-requests/route.ts src/app/api/communities/[communityId]/join-requests/route.ts
+--- base/app/api/communities/[communityId]/join-requests/route.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/app/api/communities/[communityId]/join-requests/route.ts	2026-11-14 17:46:05.181513749 +0000
+@@ -0,0 +1,60 @@
++import { NextRequest, NextResponse } from 'next/server';
++import { createJoinRequest, getPendingJoinRequests } from '@/libs/communityPagesRepository';
++import { notifyOwnerOfJoinRequest } from '@/libs/communityNotify';
++import { requireCommunity } from '@/libs/communityGuard';
++import { requireUser } from '@/libs/currentUser';
++
++type Ctx = { params: Promise<{ communityId: string }> };
++
++/** GET — pending membership requests. Owner only. */
++export async function GET(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunity(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++
++  try {
++    const requests = await getPendingJoinRequests(communityId, caller.username);
++    if (!requests) {
++      return NextResponse.json(
++        { error: 'Forbidden', message: 'Only the owner can see membership requests.' }, { status: 403 });
++    }
++    return NextResponse.json({ data: requests });
++  } catch (err) {
++    console.error('GET join requests error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
++
++/** POST — the caller asks to join. No body: the requester is always the signed-in user. */
++export async function POST(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunity(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++  if (gate.access.isMember) {
++    return NextResponse.json(
++      { error: 'Conflict', message: 'You are already a member of this community.' }, { status: 409 });
++  }
++
++  try {
++    const created = await createJoinRequest(communityId, caller.username);
++    if (!created) {
++      return NextResponse.json(
++        { error: 'Conflict', message: 'You have already asked to join. The owner has not decided yet.' },
++        { status: 409 });
++    }
++    notifyOwnerOfJoinRequest({
++      communityId,
++      communityName: gate.access.name,
++      owner: gate.access.createdBy,
++      requester: caller.username,
++    });
++    return NextResponse.json({ data: created }, { status: 201 });
++  } catch (err) {
++    console.error('POST join request error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
+diff -ruN base/app/api/communities/[communityId]/links/route.ts src/app/api/communities/[communityId]/links/route.ts
+--- base/app/api/communities/[communityId]/links/route.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/app/api/communities/[communityId]/links/route.ts	2026-11-14 17:46:05.185951776 +0000
+@@ -0,0 +1,53 @@
++import { NextRequest, NextResponse } from 'next/server';
++import { getCommunityLinks, createCommunityLink } from '@/libs/communityFilesRepository';
++import { requireCommunityView, requireCommunityMember } from '@/libs/communityGuard';
++import { requireUser } from '@/libs/currentUser';
++
++type Ctx = { params: Promise<{ communityId: string }> };
++
++const MAX_REFERENCE = 2000;
++const MAX_LABEL = 255;
++
++/** GET — list links (open: anyone; closed: members only). */
++export async function GET(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++
++  try {
++    return NextResponse.json({ data: await getCommunityLinks(communityId) });
++  } catch (err) {
++    console.error('GET community links error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
++
++/** POST — add a link (members only). Body: { reference, label? } */
++export async function POST(request: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunityMember(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++
++  let body: { reference?: unknown; label?: unknown };
++  try { body = await request.json(); } catch {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
++  }
++  const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
++  const label = typeof body.label === 'string' ? body.label.trim() : '';
++  if (!reference || reference.length > MAX_REFERENCE || label.length > MAX_LABEL) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: 'A reference is required (label is optional).' }, { status: 400 });
++  }
++
++  try {
++    const link = await createCommunityLink(communityId, caller.username, reference, label);
++    return NextResponse.json({ data: link }, { status: 201 });
++  } catch (err) {
++    console.error('POST community link error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
+diff -ruN base/app/api/communities/[communityId]/meetings/route.ts src/app/api/communities/[communityId]/meetings/route.ts
+--- base/app/api/communities/[communityId]/meetings/route.ts	2026-11-14 17:43:05.733369715 +0000
++++ src/app/api/communities/[communityId]/meetings/route.ts	2026-11-14 17:44:54.334970769 +0000
+@@ -1,5 +1,6 @@
+ import { NextRequest, NextResponse } from 'next/server';
+ import { getCommunityMeetings } from '@/libs/communityPagesRepository';
++import { requireCommunityView } from '@/libs/communityGuard';
+ import { requireUser } from '@/libs/currentUser';
+ 
+ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+@@ -9,6 +10,8 @@
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+   if (!UUID.test(communityId)) return NextResponse.json({ error: 'Bad Request', message: 'Invalid community ID.' }, { status: 400 });
+   try {
+     return NextResponse.json({ data: await getCommunityMeetings(communityId) });
+diff -ruN base/app/api/communities/[communityId]/notes/route.ts src/app/api/communities/[communityId]/notes/route.ts
+--- base/app/api/communities/[communityId]/notes/route.ts	2026-11-14 17:43:05.733269261 +0000
++++ src/app/api/communities/[communityId]/notes/route.ts	2026-11-14 17:44:54.335256666 +0000
+@@ -1,5 +1,6 @@
+ import { NextRequest, NextResponse } from 'next/server';
+ import { getMyCommunityNote, createCommunityNote, isCommunityMember } from '@/libs/communityPagesRepository';
++import { requireCommunityView } from '@/libs/communityGuard';
+ import { requireUser } from '@/libs/currentUser';
+ 
+ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+@@ -10,6 +11,8 @@
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+   const username = caller.username;
+   if (!UUID.test(communityId) || !username) return NextResponse.json({ error: 'Bad Request', message: 'communityId and username are required.' }, { status: 400 });
+   try {
+diff -ruN base/app/api/communities/[communityId]/poc/route.ts src/app/api/communities/[communityId]/poc/route.ts
+--- base/app/api/communities/[communityId]/poc/route.ts	2026-11-14 17:43:05.733121570 +0000
++++ src/app/api/communities/[communityId]/poc/route.ts	2026-11-14 17:44:54.340614903 +0000
+@@ -2,16 +2,19 @@
+ import {
+   getCommunityPocs, addCommunityPoc, removeCommunityPoc, isCommunityMember,
+ } from '@/libs/communityPagesRepository';
++import { requireCommunityView } from '@/libs/communityGuard';
+ import { requireUser } from '@/libs/currentUser';
+ 
+ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ type Ctx = { params: Promise<{ communityId: string }> };
+ 
+-/** GET — list PoCs (anyone) */
++/** GET — list PoCs (open: anyone; closed: members only) */
+ export async function GET(_r: NextRequest, { params }: Ctx) {
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+   if (!UUID.test(communityId)) return NextResponse.json({ error: 'Bad Request', message: 'Invalid community ID.' }, { status: 400 });
+   try {
+     return NextResponse.json({ data: await getCommunityPocs(communityId) });
+diff -ruN base/app/api/communities/[communityId]/route.ts src/app/api/communities/[communityId]/route.ts
+--- base/app/api/communities/[communityId]/route.ts	2026-11-14 17:43:05.733284416 +0000
++++ src/app/api/communities/[communityId]/route.ts	2026-11-14 17:45:13.068437243 +0000
+@@ -1,29 +1,24 @@
+ import { NextRequest, NextResponse } from 'next/server';
+-import { getCommunityMembers, deleteCommunity } from '@/libs/communitiesRepository';
++import { getCommunityMembers } from '@/libs/communitiesRepository';
++import { updateCommunity, hideCommunity } from '@/libs/communityPagesRepository';
++import { isValidClassification } from '@/libs/communityConfig';
++import { requireCommunity, requireCommunityView } from '@/libs/communityGuard';
+ import { requireUser } from '@/libs/currentUser';
+ 
+-function isValidUuid(value: string): boolean {
+-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+-}
++type Ctx = { params: Promise<{ communityId: string }> };
++
++const MAX_NAME = 255;
+ 
+ /**
+  * GET /api/communities/:communityId
+- * Returns the community's members.
++ * Returns the community's members (open: anyone; closed: members only).
+  */
+-export async function GET(
+-  _request: NextRequest,
+-  { params }: { params: Promise<{ communityId: string }> }
+-) {
++export async function GET(_request: NextRequest, { params }: Ctx) {
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
+-
+-  if (!isValidUuid(communityId)) {
+-    return NextResponse.json(
+-      { error: 'Bad Request', message: 'Invalid community ID.' },
+-      { status: 400 }
+-    );
+-  }
++  const gate = await requireCommunityView(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+ 
+   try {
+     const members = await getCommunityMembers(communityId);
+@@ -38,53 +33,80 @@
+ }
+ 
+ /**
+- * DELETE /api/communities/:communityId
+- * Body: { username }
+- * Only the creator can delete.
++ * PATCH /api/communities/:communityId
++ * Body: { name, description, classification }
++ * Only the owner can edit. The linked email group is renamed to match.
+  */
+-export async function DELETE(
+-  request: NextRequest,
+-  { params }: { params: Promise<{ communityId: string }> }
+-) {
++export async function PATCH(request: NextRequest, { params }: Ctx) {
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+   const { communityId } = await params;
+-
+-  if (!isValidUuid(communityId)) {
++  const gate = await requireCommunity(communityId, caller.username);
++  if ('response' in gate) return gate.response;
++  if (!gate.access.isCreator) {
+     return NextResponse.json(
+-      { error: 'Bad Request', message: 'Invalid community ID.' },
+-      { status: 400 }
+-    );
++      { error: 'Forbidden', message: 'Only the owner can edit this community.' }, { status: 403 });
+   }
+ 
+-  let body: { username?: string };
++  let body: { name?: unknown; description?: unknown; classification?: unknown };
+   try {
+     body = await request.json();
+   } catch {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
++  }
++
++  const name = typeof body.name === 'string' ? body.name.trim() : '';
++  const description = typeof body.description === 'string' ? body.description.trim() : '';
++
++  if (!name || name.length > MAX_NAME) {
+     return NextResponse.json(
+-      { error: 'Bad Request', message: 'Invalid JSON body' },
+-      { status: 400 }
+-    );
++      { error: 'Bad Request', message: `A title is required (up to ${MAX_NAME} characters).` }, { status: 400 });
++  }
++  if (!isValidClassification(body.classification)) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: 'A valid classification is required.' }, { status: 400 });
+   }
+ 
+-  if (!caller.username) {
++  try {
++    const updated = await updateCommunity(
++      communityId, caller.username, name, description, body.classification);
++    if (!updated) {
++      return NextResponse.json(
++        { error: 'Forbidden', message: 'Only the owner can edit this community.' }, { status: 403 });
++    }
++    return NextResponse.json({ data: updated });
++  } catch (err) {
++    console.error('PATCH community error:', err);
+     return NextResponse.json(
+-      { error: 'Bad Request', message: 'username is required.' },
+-      { status: 400 }
++      { error: 'Internal Server Error', message: 'An unexpected error occurred' },
++      { status: 500 }
+     );
+   }
++}
++
++/**
++ * DELETE /api/communities/:communityId
++ * Only the owner. This HIDES the community rather than deleting it: nothing
++ * is removed, and a database administrator can restore it (hidden = false).
++ */
++export async function DELETE(_request: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { communityId } = await params;
++  const gate = await requireCommunity(communityId, caller.username);
++  if ('response' in gate) return gate.response;
+ 
+   try {
+-    const deleted = await deleteCommunity(communityId, caller.username);
+-    if (!deleted) {
++    const hidden = await hideCommunity(communityId, caller.username);
++    if (!hidden) {
+       return NextResponse.json(
+-        { error: 'Forbidden', message: 'Only the creator can delete this community.' },
++        { error: 'Forbidden', message: 'Only the owner can remove this community.' },
+         { status: 403 }
+       );
+     }
+     return NextResponse.json({ success: true });
+   } catch (err) {
+-    console.error('DELETE community error:', err);
++    console.error('DELETE (hide) community error:', err);
+     return NextResponse.json(
+       { error: 'Internal Server Error', message: 'An unexpected error occurred' },
+       { status: 500 }
+diff -ruN base/app/api/communities/documents/[documentId]/route.ts src/app/api/communities/documents/[documentId]/route.ts
+--- base/app/api/communities/documents/[documentId]/route.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/app/api/communities/documents/[documentId]/route.ts	2026-11-14 17:46:05.184808842 +0000
+@@ -0,0 +1,72 @@
++import { NextRequest, NextResponse } from 'next/server';
++import {
++  getCommunityDocumentMeta, getCommunityDocumentData, deleteCommunityDocument,
++} from '@/libs/communityFilesRepository';
++import { COMMUNITY_ID, requireCommunityView } from '@/libs/communityGuard';
++import { requireUser } from '@/libs/currentUser';
++
++type Ctx = { params: Promise<{ documentId: string }> };
++
++/**
++ * GET /api/communities/documents/:documentId — download the file.
++ * The same viewing rule as the list applies, checked against the document's
++ * own community, so a document id alone is never enough for a closed community.
++ */
++export async function GET(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { documentId } = await params;
++  if (!COMMUNITY_ID.test(documentId)) {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid document ID.' }, { status: 400 });
++  }
++
++  try {
++    const meta = await getCommunityDocumentMeta(documentId);
++    if (!meta) {
++      return NextResponse.json({ error: 'Not Found', message: 'Document not found.' }, { status: 404 });
++    }
++    const gate = await requireCommunityView(meta.communityId, caller.username);
++    if ('response' in gate) return gate.response;
++
++    const data = await getCommunityDocumentData(documentId);
++    if (!data) {
++      return NextResponse.json({ error: 'Not Found', message: 'Document not found.' }, { status: 404 });
++    }
++
++    return new NextResponse(new Uint8Array(data), {
++      status: 200,
++      headers: {
++        'Content-Type': meta.mimeType,
++        'Content-Disposition': `attachment; filename="${encodeURIComponent(meta.filename)}"`,
++        'Content-Length': String(data.length),
++        'Cache-Control': 'no-store',
++        'X-Content-Type-Options': 'nosniff',
++      },
++    });
++  } catch (err) {
++    console.error('GET community document download error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
++
++/** DELETE — only the person who uploaded it. */
++export async function DELETE(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { documentId } = await params;
++  if (!COMMUNITY_ID.test(documentId)) {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid document ID.' }, { status: 400 });
++  }
++
++  try {
++    const deleted = await deleteCommunityDocument(documentId, caller.username);
++    if (!deleted) {
++      return NextResponse.json(
++        { error: 'Forbidden', message: 'Document not found, or you did not upload it.' }, { status: 403 });
++    }
++    return NextResponse.json({ success: true });
++  } catch (err) {
++    console.error('DELETE community document error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
+diff -ruN base/app/api/communities/join-requests/[requestId]/route.ts src/app/api/communities/join-requests/[requestId]/route.ts
+--- base/app/api/communities/join-requests/[requestId]/route.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/app/api/communities/join-requests/[requestId]/route.ts	2026-11-14 17:46:05.182628254 +0000
+@@ -0,0 +1,50 @@
++import { NextRequest, NextResponse } from 'next/server';
++import { decideJoinRequest } from '@/libs/communityPagesRepository';
++import { notifyRequesterOfDecision } from '@/libs/communityNotify';
++import { COMMUNITY_ID } from '@/libs/communityGuard';
++import { requireUser } from '@/libs/currentUser';
++
++/**
++ * PATCH /api/communities/join-requests/:requestId
++ * Body: { decision: 'approve' | 'decline' }
++ * Only the community's owner, and only while the request is still pending.
++ * Approving adds the requester as a member.
++ */
++export async function PATCH(request: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { requestId } = await params;
++  if (!COMMUNITY_ID.test(requestId)) {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid request ID.' }, { status: 400 });
++  }
++
++  let body: { decision?: unknown };
++  try { body = await request.json(); } catch {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
++  }
++  if (body.decision !== 'approve' && body.decision !== 'decline') {
++    return NextResponse.json(
++      { error: 'Bad Request', message: "decision must be 'approve' or 'decline'." }, { status: 400 });
++  }
++  const approve = body.decision === 'approve';
++
++  try {
++    const decided = await decideJoinRequest(requestId, caller.username, approve);
++    if (!decided) {
++      // Not the owner, already decided, or no such request: same answer for all
++      return NextResponse.json(
++        { error: 'Not Found', message: 'Request not found, already decided, or not yours to decide.' },
++        { status: 404 });
++    }
++    notifyRequesterOfDecision({
++      communityId: decided.communityId,
++      communityName: decided.communityName,
++      requester: decided.username,
++      approved: approve,
++    });
++    return NextResponse.json({ success: true, approved: approve });
++  } catch (err) {
++    console.error('PATCH join request error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
+diff -ruN base/app/api/communities/links/[linkId]/route.ts src/app/api/communities/links/[linkId]/route.ts
+--- base/app/api/communities/links/[linkId]/route.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/app/api/communities/links/[linkId]/route.ts	2026-11-14 17:46:05.187067944 +0000
+@@ -0,0 +1,64 @@
++import { NextRequest, NextResponse } from 'next/server';
++import { updateCommunityLink, deleteCommunityLink } from '@/libs/communityFilesRepository';
++import { COMMUNITY_ID } from '@/libs/communityGuard';
++import { requireUser } from '@/libs/currentUser';
++
++type Ctx = { params: Promise<{ linkId: string }> };
++
++const MAX_REFERENCE = 2000;
++const MAX_LABEL = 255;
++
++/** PATCH — only the person who added the link. Body: { reference, label? } */
++export async function PATCH(request: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { linkId } = await params;
++  if (!COMMUNITY_ID.test(linkId)) {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid link ID.' }, { status: 400 });
++  }
++
++  let body: { reference?: unknown; label?: unknown };
++  try { body = await request.json(); } catch {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid JSON body' }, { status: 400 });
++  }
++  const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
++  const label = typeof body.label === 'string' ? body.label.trim() : '';
++  if (!reference || reference.length > MAX_REFERENCE || label.length > MAX_LABEL) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: 'A reference is required (label is optional).' }, { status: 400 });
++  }
++
++  try {
++    const link = await updateCommunityLink(linkId, caller.username, reference, label);
++    if (!link) {
++      return NextResponse.json(
++        { error: 'Forbidden', message: 'Link not found, or you did not add it.' }, { status: 403 });
++    }
++    return NextResponse.json({ data: link });
++  } catch (err) {
++    console.error('PATCH community link error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
++
++/** DELETE — only the person who added the link. */
++export async function DELETE(_r: NextRequest, { params }: Ctx) {
++  const caller = await requireUser();
++  if ('response' in caller) return caller.response;
++  const { linkId } = await params;
++  if (!COMMUNITY_ID.test(linkId)) {
++    return NextResponse.json({ error: 'Bad Request', message: 'Invalid link ID.' }, { status: 400 });
++  }
++
++  try {
++    const deleted = await deleteCommunityLink(linkId, caller.username);
++    if (!deleted) {
++      return NextResponse.json(
++        { error: 'Forbidden', message: 'Link not found, or you did not add it.' }, { status: 403 });
++    }
++    return NextResponse.json({ success: true });
++  } catch (err) {
++    console.error('DELETE community link error:', err);
++    return NextResponse.json({ error: 'Internal Server Error', message: 'An unexpected error occurred' }, { status: 500 });
++  }
++}
+diff -ruN base/app/api/communities/route.ts src/app/api/communities/route.ts
+--- base/app/api/communities/route.ts	2026-11-14 17:43:05.733604304 +0000
++++ src/app/api/communities/route.ts	2026-11-14 17:45:13.087499715 +0000
+@@ -2,6 +2,7 @@
+ import { getUserCommunities, createCommunity } from '@/libs/communitiesRepository';
+ //import { getUserCommunities } from '@/libs/communitiesRepository';
+ import { createCommunityWithGroup } from '@/libs/communityPagesRepository';
++import { isValidClassification, DEFAULT_CLASSIFICATION } from '@/libs/communityConfig';
+ import { requireUser } from '@/libs/currentUser';
+ 
+ /**
+@@ -34,12 +35,12 @@
+ 
+ /**
+  * POST /api/communities
+- * Body: { name, description, username }
++ * Body: { name, description, classification? }  (classification defaults to open)
+  */
+ export async function POST(request: NextRequest) {
+   const caller = await requireUser();
+   if ('response' in caller) return caller.response;
+-  let body: { name?: string; description?: string; username?: string };
++  let body: { name?: string; description?: string; classification?: unknown };
+   try {
+     body = await request.json();
+   } catch {
+@@ -65,9 +66,17 @@
+     );
+   }
+ 
++  const classification = body.classification ?? DEFAULT_CLASSIFICATION;
++  if (!isValidClassification(classification)) {
++    return NextResponse.json(
++      { error: 'Bad Request', message: 'classification is not valid.' },
++      { status: 400 }
++    );
++  }
++
+   try {
+     //const community = await createCommunity(name.trim(), description.trim(), username.trim());
+-    const community = await createCommunityWithGroup(name.trim(), description.trim(), username.trim());
++    const community = await createCommunityWithGroup(name.trim(), description.trim(), username.trim(), classification);
+     return NextResponse.json({ data: community }, { status: 201 });
+   } catch (err) {
+     console.error('POST /api/communities error:', err);
+diff -ruN base/app/communities/[communityId]/page.tsx src/app/communities/[communityId]/page.tsx
+--- base/app/communities/[communityId]/page.tsx	2026-11-14 17:43:05.735874359 +0000
++++ src/app/communities/[communityId]/page.tsx	2026-11-14 17:48:08.011069072 +0000
+@@ -1,7 +1,8 @@
+ 'use client';
+ 
+-import { use } from 'react';
++import { use, useState } from 'react';
+ import Link from 'next/link';
++import { useRouter } from 'next/navigation';
+ import { useSession } from 'next-auth/react';
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { getCommunityDetail } from '@/libs/communityPagesApi';
+@@ -12,16 +13,29 @@
+ import CommunityMembers from '@/components/community/CommunityMembers';
+ import CommunityEmailGroup from '@/components/community/CommunityEmailGroup';
+ import CommunityTaggedContacts from '@/components/community/CommunityTaggedContacts';
++import CommunityDocuments from '@/components/community/CommunityDocuments';
++import CommunityLinks from '@/components/community/CommunityLinks';
++import CommunityEditPanel from '@/components/community/CommunityEditPanel';
++import CommunityJoinRequests from '@/components/community/CommunityJoinRequests';
++import CommunityJoinButton from '@/components/community/CommunityJoinButton';
++import MultilineText from '@/components/MultilineText';
++import { classificationLabel, isClosedClassification } from '@/libs/communityConfig';
+ import type { CommunityDetail } from '@/types/communityPages';
+ 
+ interface Props { params: Promise<{ communityId: string }>; }
+ 
+-/** Community homepage — everyone can view; members contribute; owner manages. */
++/**
++ * Community homepage.
++ *  - Open community: everyone can view; members contribute; the owner manages.
++ *  - Closed community: non-members see the title only and can request membership.
++ */
+ export default function CommunityHomePage({ params }: Props) {
+   const { communityId } = use(params);
+   const { data: session, status } = useSession();
+   const queryClient = useQueryClient();
++  const router = useRouter();
+   const username = session?.user?.username ?? '';
++  const [editing, setEditing] = useState(false);
+ 
+   const { data: c, isLoading, isError } = useQuery<CommunityDetail>({
+     queryKey: ['community-detail', communityId, username],
+@@ -41,6 +55,36 @@
+     );
+   }
+ 
++  const refreshDetail = () =>
++    queryClient.invalidateQueries({ queryKey: ['community-detail', communityId, username] });
++  const closed = isClosedClassification(c.classification);
++
++  // Closed community, not a member: the title and a request button. Nothing else
++  // is fetched, and the server refuses the content routes for non-members anyway.
++  if (c.restricted) {
++    return (
++      <>
++        <Link href="/communities" className="back-link text-primary d-inline-flex align-items-center gap-1 mb-4">← Back to communities</Link>
++        <div className="card border-0 shadow-sm">
++          <div className="card-header bg-primary text-white py-4">
++            <div className="d-flex justify-content-between align-items-start gap-3 flex-wrap">
++              <h1 className="h3 fw-bold mb-0">🏘️ {c.name}</h1>
++              <span className="badge bg-dark rounded-pill">🔒 {classificationLabel(c.classification)}</span>
++            </div>
++          </div>
++          <div className="card-body">
++            <p className="text-muted">
++              This is a closed community. Only members can see its content.
++            </p>
++            <CommunityJoinButton
++              communityId={communityId} status={c.myRequestStatus} onRequested={refreshDetail}
++            />
++          </div>
++        </div>
++      </>
++    );
++  }
++
+   return (
+     <>
+       <Link href="/communities" className="back-link text-primary d-inline-flex align-items-center gap-1 mb-4">← Back to communities</Link>
+@@ -51,29 +95,59 @@
+           <div className="d-flex justify-content-between align-items-start gap-3 flex-wrap">
+             <div>
+               <h1 className="h3 fw-bold mb-1">🏘️ {c.name}</h1>
+-              {c.description && <p className="mb-1 opacity-75">{c.description}</p>}
++              {c.description && <p className="mb-1 opacity-75"><MultilineText text={c.description} /></p>}
+               <small className="opacity-75">Created by {c.createdBy} &middot; {c.memberCount} member{c.memberCount !== 1 ? 's' : ''}</small>
+             </div>
+-            <div className="d-flex gap-1">
++            <div className="d-flex gap-1 align-items-center flex-wrap">
++              <span className={`badge rounded-pill ${closed ? 'bg-dark' : 'bg-light text-dark'}`}>
++                {closed ? '🔒 ' : ''}{classificationLabel(c.classification)}
++              </span>
+               {c.isCreator && <span className="badge bg-success rounded-pill">owner</span>}
+               {!c.isCreator && c.isMember && <span className="badge bg-light text-dark rounded-pill">member</span>}
+               {!c.isMember && <span className="badge bg-secondary rounded-pill">viewing</span>}
++              {c.isCreator && !editing && (
++                <button className="btn btn-light btn-sm ms-1" onClick={() => setEditing(true)}>✏️ Edit</button>
++              )}
+             </div>
+           </div>
+         </div>
+         {!c.isMember && (
+           <div className="card-body py-2">
+-            <small className="text-muted">You can view this community. Only members can add PoCs, headlines and notes; the owner adds members.</small>
++            <small className="text-muted">You can view this community. Only members can add PoCs, headlines, notes, documents and links; the owner adds members.</small>
+           </div>
+         )}
+       </div>
+ 
++      {/* Owner only: edit mode (title, description, classification, remove) */}
++      {c.isCreator && editing && (
++        <CommunityEditPanel
++          community={c}
++          onCancel={() => setEditing(false)}
++          onSaved={() => {
++            setEditing(false);
++            refreshDetail();
++            queryClient.invalidateQueries({ queryKey: ['communities-all', username] });
++            queryClient.invalidateQueries({ queryKey: ['communities', username] });
++          }}
++          onHidden={() => {
++            queryClient.invalidateQueries({ queryKey: ['communities-all', username] });
++            queryClient.invalidateQueries({ queryKey: ['communities', username] });
++            router.push('/communities');
++          }}
++        />
++      )}
++
++      {/* Owner only: people asking to join (shows nothing when there are none) */}
++      {c.isCreator && <CommunityJoinRequests communityId={communityId} onChanged={refreshDetail} />}
++
+       <div className="row g-4">
+         {/* Main column */}
+         <div className="col-12 col-lg-8">
+           <CommunityPoc communityId={communityId} username={username} isMember={c.isMember} />
+           <CommunityHeadlines communityId={communityId} username={username} isMember={c.isMember} />
+           <CommunityNotes communityId={communityId} username={username} isMember={c.isMember} />
++          <CommunityLinks communityId={communityId} username={username} isMember={c.isMember} />
++          <CommunityDocuments communityId={communityId} username={username} isMember={c.isMember} />
+           <CommunityTaggedContacts communityId={communityId} />
+         </div>
+ 
+@@ -83,7 +157,10 @@
+           <CommunityMembers
+             communityId={communityId} username={username}
+             createdBy={c.createdBy} isCreator={c.isCreator}
+-            onChanged={() => queryClient.invalidateQueries({ queryKey: ['community-detail', communityId, username] })}
++            onChanged={() => {
++              refreshDetail();
++              queryClient.invalidateQueries({ queryKey: ['community-join-requests', communityId] });
++            }}
+           />
+           {c.groupId && (
+             <CommunityEmailGroup
+diff -ruN base/app/communities/page.tsx src/app/communities/page.tsx
+--- base/app/communities/page.tsx	2026-11-14 17:43:05.735888415 +0000
++++ src/app/communities/page.tsx	2026-11-14 17:48:08.011375486 +0000
+@@ -6,9 +6,14 @@
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { getAllCommunities } from '@/libs/communityPagesApi';
+ import { createCommunity } from '@/libs/communitiesApi';
++import MultilineText from '@/components/MultilineText';
++import {
++  COMMUNITY_CLASSIFICATIONS, DEFAULT_CLASSIFICATION, classificationLabel, isClosedClassification,
++} from '@/libs/communityConfig';
+ import type { CommunityCardData } from '@/types/communityPages';
+ 
+ function CommunityCard({ c }: { c: CommunityCardData }) {
++  const closed = isClosedClassification(c.classification);
+   return (
+     <div className="col">
+       <Link href={`/communities/${c.communityId}`} className="text-decoration-none text-body">
+@@ -17,14 +22,22 @@
+             <div className="d-flex justify-content-between align-items-start gap-2">
+               <h6 className="fw-semibold mb-1">🏘️ {c.name}</h6>
+               <div className="d-flex gap-1 flex-shrink-0">
++                {closed && <span className="badge bg-dark rounded-pill">🔒 {classificationLabel(c.classification)}</span>}
+                 {c.isCreator && <span className="badge bg-success rounded-pill">yours</span>}
+                 {!c.isCreator && c.isMember && <span className="badge bg-primary rounded-pill">member</span>}
+               </div>
+             </div>
+-            {c.description && <p className="text-muted small mb-2">{c.description}</p>}
+-            <small className="text-muted">
+-              👥 {c.memberCount} member{c.memberCount !== 1 ? 's' : ''} &middot; created by {c.createdBy}
+-            </small>
++            {c.restricted ? (
++              // Closed and not a member: the title is all there is to show
++              <small className="text-muted">Closed community. Open it to request membership.</small>
++            ) : (
++              <>
++                {c.description && <p className="text-muted small mb-2"><MultilineText text={c.description} /></p>}
++                <small className="text-muted">
++                  👥 {c.memberCount} member{c.memberCount !== 1 ? 's' : ''} &middot; created by {c.createdBy}
++                </small>
++              </>
++            )}
+           </div>
+         </div>
+       </Link>
+@@ -39,6 +52,7 @@
+   const [open, setOpen] = useState(false);
+   const [name, setName] = useState('');
+   const [description, setDescription] = useState('');
++  const [classification, setClassification] = useState<string>(DEFAULT_CLASSIFICATION);
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState('');
+ 
+@@ -52,8 +66,8 @@
+     setBusy(true); setError('');
+     try {
+       // POST /api/communities now also creates the linked email group
+-      await createCommunity({ name: name.trim(), description: description.trim(), username });
+-      setName(''); setDescription(''); setOpen(false);
++      await createCommunity({ name: name.trim(), description: description.trim(), username, classification });
++      setName(''); setDescription(''); setClassification(DEFAULT_CLASSIFICATION); setOpen(false);
+       queryClient.invalidateQueries({ queryKey: ['communities-all', username] });
+       queryClient.invalidateQueries({ queryKey: ['communities', username] });
+     } catch (err) { setError(err instanceof Error ? err.message : 'Failed to create'); }
+@@ -83,7 +97,15 @@
+             <h6 className="fw-semibold mb-2">New community</h6>
+             <p className="text-muted small">An email group with the same name is created automatically — add its members from the community page.</p>
+             <input className="form-control mb-2" placeholder="Community name *" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} autoFocus />
+-            <textarea className="form-control mb-2" rows={2} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
++            <textarea className="form-control mb-2" rows={3} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
++            <label className="form-label small mb-1" htmlFor="new-community-classification">Classification</label>
++            <select
++              id="new-community-classification" className="form-select mb-1"
++              value={classification} onChange={(e) => setClassification(e.target.value)} disabled={busy}
++            >
++              {COMMUNITY_CLASSIFICATIONS.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
++            </select>
++            <div className="form-text mb-2">Closed: people who aren&apos;t members see the title only and must ask to join.</div>
+             {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
+             <div className="d-flex justify-content-end gap-2">
+               <button className="btn btn-outline-secondary btn-sm" onClick={() => setOpen(false)} disabled={busy}>Cancel</button>
+diff -ruN base/components/MultilineText.tsx src/components/MultilineText.tsx
+--- base/components/MultilineText.tsx	1970-01-01 01:00:00.000000000 +0100
++++ src/components/MultilineText.tsx	2026-11-14 17:46:51.394747281 +0000
+@@ -0,0 +1,28 @@
++import { Fragment } from 'react';
++
++/**
++ * Shows typed text with its line breaks kept: each return (or run of returns)
++ * becomes a blank-line gap, i.e. <br /><br />.
++ *
++ * The text is rendered as plain text, never as HTML, so nothing a user types
++ * can inject markup or script.
++ *
++ *   <MultilineText text={community.description} />
++ */
++export default function MultilineText({ text }: { text: string }) {
++  const paragraphs = text
++    .split(/(?:\r\n|\r|\n)+/)
++    .map((p) => p.trim())
++    .filter(Boolean);
++
++  return (
++    <>
++      {paragraphs.map((p, i) => (
++        <Fragment key={i}>
++          {i > 0 && (<><br /><br /></>)}
++          {p}
++        </Fragment>
++      ))}
++    </>
++  );
++}
+diff -ruN base/components/community/CommunityDocuments.tsx src/components/community/CommunityDocuments.tsx
+--- base/components/community/CommunityDocuments.tsx	1970-01-01 01:00:00.000000000 +0100
++++ src/components/community/CommunityDocuments.tsx	2026-11-14 17:47:32.040362806 +0000
+@@ -0,0 +1,145 @@
++'use client';
++
++import { useRef, useState } from 'react';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
++import {
++  getCommunityDocuments, uploadCommunityDocument, deleteCommunityDocument,
++  communityDocumentDownloadUrl,
++} from '@/libs/communityPagesApi';
++import {
++  DOCUMENT_CATEGORIES, FILE_INPUT_ACCEPT, MAX_FILE_SIZE_BYTES,
++  isAllowedExtension, formatFileSize, fileIcon,
++} from '@/libs/documentConfig';
++import type { CommunityDocument } from '@/types/communityPages';
++
++interface Props { communityId: string; username: string; isMember: boolean; }
++
++function formatDate(iso: string) {
++  return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
++}
++
++function DocumentRow({ d, username, onChanged }: { d: CommunityDocument; username: string; onChanged: () => void }) {
++  const isMine = d.username === username;
++  const [confirmDelete, setConfirmDelete] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  async function remove() {
++    setBusy(true); setError('');
++    try { await deleteCommunityDocument(d.documentId); onChanged(); }
++    catch (err) { setError(err instanceof Error ? err.message : 'Failed'); setBusy(false); setConfirmDelete(false); }
++  }
++
++  return (
++    <div className="py-2 border-bottom">
++      {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++      <div className="d-flex justify-content-between align-items-start gap-2">
++        <div className="small" style={{ minWidth: 0 }}>
++          <a href={communityDocumentDownloadUrl(d.documentId)} className="fw-medium text-break" download>
++            {fileIcon(d.filename)} {d.filename}
++          </a>
++          {d.category && <span className="badge bg-secondary rounded-pill ms-2">{d.category}</span>}
++          <div className="text-muted">
++            {formatFileSize(d.fileSize)} &middot; 👤 {d.username} &middot; {formatDate(d.createdAt)}
++          </div>
++        </div>
++        {isMine && (
++          confirmDelete ? (
++            <span className="d-flex gap-1 flex-shrink-0">
++              <button className="btn btn-danger btn-sm py-0" onClick={remove} disabled={busy}>{busy ? '…' : 'Delete'}</button>
++              <button className="btn btn-outline-secondary btn-sm py-0" onClick={() => setConfirmDelete(false)} disabled={busy}>Cancel</button>
++            </span>
++          ) : (
++            <button className="btn btn-outline-danger btn-sm py-0 flex-shrink-0" onClick={() => setConfirmDelete(true)} title="Delete document">🗑️</button>
++          )
++        )}
++      </div>
++    </div>
++  );
++}
++
++/** Uploaded documents for a community. Members upload; the uploader can delete. */
++export default function CommunityDocuments({ communityId, username, isMember }: Props) {
++  const queryClient = useQueryClient();
++  const fileInput = useRef<HTMLInputElement>(null);
++  const [open, setOpen] = useState(false);
++  const [file, setFile] = useState<File | null>(null);
++  const [category, setCategory] = useState('');
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  const { data: documents, isLoading, isError } = useQuery<CommunityDocument[]>({
++    queryKey: ['community-documents', communityId],
++    queryFn: () => getCommunityDocuments(communityId),
++  });
++  function refresh() { queryClient.invalidateQueries({ queryKey: ['community-documents', communityId] }); }
++
++  function close() {
++    setOpen(false); setFile(null); setCategory(''); setError('');
++    if (fileInput.current) fileInput.current.value = '';
++  }
++
++  function choose(f: File | null) {
++    setError('');
++    if (f && f.size > MAX_FILE_SIZE_BYTES) {
++      setError(`That file is ${formatFileSize(f.size)}. The limit is ${formatFileSize(MAX_FILE_SIZE_BYTES)}.`);
++      setFile(null); return;
++    }
++    if (f && !isAllowedExtension(f.name)) {
++      setError('File type not allowed. Accepted: PDF, Word, Excel, MSG, EML.');
++      setFile(null); return;
++    }
++    setFile(f);
++  }
++
++  async function upload() {
++    if (!file || !category) return;
++    setBusy(true); setError('');
++    try { await uploadCommunityDocument(communityId, file, category); close(); refresh(); }
++    catch (err) { setError(err instanceof Error ? err.message : 'Upload failed'); }
++    finally { setBusy(false); }
++  }
++
++  return (
++    <div className="card border-0 shadow-sm mb-4">
++      <div className="card-header bg-white border-bottom py-2 d-flex justify-content-between align-items-center">
++        <h6 className="fw-semibold mb-0">
++          📎 Documents {documents && <span className="badge bg-secondary rounded-pill ms-1">{documents.length}</span>}
++        </h6>
++        {isMember && !open && <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}>+ Upload</button>}
++      </div>
++      <div className="card-body py-2">
++        {open && (
++          <div className="card border-0 bg-light mb-3">
++            <div className="card-body py-2">
++              <input
++                ref={fileInput} type="file" className="form-control form-control-sm mb-2"
++                accept={FILE_INPUT_ACCEPT} disabled={busy} aria-label="Choose a file"
++                onChange={(e) => choose(e.target.files?.[0] ?? null)}
++              />
++              <select
++                className="form-select form-select-sm mb-2" value={category} disabled={busy}
++                onChange={(e) => setCategory(e.target.value)} aria-label="Document category"
++              >
++                <option value="">Select a category *</option>
++                {DOCUMENT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
++              </select>
++              <div className="form-text mb-2">PDF, Word, Excel, MSG or EML, up to {formatFileSize(MAX_FILE_SIZE_BYTES)}.</div>
++              {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++              <div className="d-flex justify-content-end gap-2">
++                <button className="btn btn-outline-secondary btn-sm" onClick={close} disabled={busy}>Cancel</button>
++                <button className="btn btn-primary btn-sm" onClick={upload} disabled={!file || !category || busy}>
++                  {busy ? 'Uploading…' : 'Upload'}
++                </button>
++              </div>
++            </div>
++          </div>
++        )}
++        {isLoading && <span className="spinner-border spinner-border-sm text-muted" />}
++        {isError && <p className="text-muted small mb-0">Could not load documents.</p>}
++        {documents && documents.length === 0 && <p className="text-muted small mb-0">No documents yet.</p>}
++        {documents?.map((d) => <DocumentRow key={d.documentId} d={d} username={username} onChanged={refresh} />)}
++      </div>
++    </div>
++  );
++}
+diff -ruN base/components/community/CommunityEditPanel.tsx src/components/community/CommunityEditPanel.tsx
+--- base/components/community/CommunityEditPanel.tsx	1970-01-01 01:00:00.000000000 +0100
++++ src/components/community/CommunityEditPanel.tsx	2026-11-14 17:46:51.396006553 +0000
+@@ -0,0 +1,120 @@
++'use client';
++
++import { useState } from 'react';
++import { updateCommunity, hideCommunity } from '@/libs/communityPagesApi';
++import { COMMUNITY_CLASSIFICATIONS, isClosedClassification } from '@/libs/communityConfig';
++import type { CommunityDetail } from '@/types/communityPages';
++
++interface Props {
++  community: CommunityDetail;
++  onSaved: () => void;      // refresh the page data
++  onCancel: () => void;
++  onHidden: () => void;     // community removed: leave the page
++}
++
++/** Owner-only editing of title, description and classification, plus "remove". */
++export default function CommunityEditPanel({ community, onSaved, onCancel, onHidden }: Props) {
++  const [name, setName] = useState(community.name);
++  const [description, setDescription] = useState(community.description);
++  const [classification, setClassification] = useState(community.classification);
++  const [confirmHide, setConfirmHide] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  async function save() {
++    setBusy(true); setError('');
++    try {
++      await updateCommunity(community.communityId, {
++        name: name.trim(), description: description.trim(), classification,
++      });
++      onSaved();
++    } catch (err) { setError(err instanceof Error ? err.message : 'Failed to save'); }
++    finally { setBusy(false); }
++  }
++
++  async function hide() {
++    setBusy(true); setError('');
++    try {
++      await hideCommunity(community.communityId);
++      onHidden();
++    } catch (err) {
++      setError(err instanceof Error ? err.message : 'Failed to remove');
++      setBusy(false); setConfirmHide(false);
++    }
++  }
++
++  const openingUp = isClosedClassification(community.classification) && !isClosedClassification(classification);
++
++  return (
++    <div className="card border-0 shadow-sm mb-4">
++      <div className="card-header bg-white border-bottom py-2">
++        <h6 className="fw-semibold mb-0">✏️ Edit community</h6>
++      </div>
++      <div className="card-body">
++        {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++
++        <label className="form-label small mb-1" htmlFor="community-edit-name">Title</label>
++        <input
++          id="community-edit-name" className="form-control mb-2" maxLength={255}
++          value={name} onChange={(e) => setName(e.target.value)} disabled={busy}
++        />
++
++        <label className="form-label small mb-1" htmlFor="community-edit-description">Description</label>
++        <textarea
++          id="community-edit-description" className="form-control mb-2" rows={4}
++          value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy}
++        />
++
++        <label className="form-label small mb-1" htmlFor="community-edit-classification">Classification</label>
++        <select
++          id="community-edit-classification" className="form-select mb-1"
++          value={classification} onChange={(e) => setClassification(e.target.value)} disabled={busy}
++        >
++          {COMMUNITY_CLASSIFICATIONS.map((c) => (
++            <option key={c.code} value={c.code}>{c.label}</option>
++          ))}
++        </select>
++        <div className="form-text mb-3">
++          Closed: people who aren&apos;t members see the title only and must ask to join.
++        </div>
++        {openingUp && (
++          <div className="alert alert-warning py-2 small">
++            Changing to Open makes this community&apos;s content visible to everyone.
++          </div>
++        )}
++
++        <div className="d-flex justify-content-end gap-2">
++          <button className="btn btn-outline-secondary btn-sm" onClick={onCancel} disabled={busy}>Cancel</button>
++          <button className="btn btn-primary btn-sm" onClick={save} disabled={!name.trim() || busy}>
++            {busy && !confirmHide ? 'Saving…' : 'Save changes'}
++          </button>
++        </div>
++
++        <hr />
++
++        {!confirmHide ? (
++          <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap">
++            <small className="text-muted">No longer needed? Removing hides the community from everyone.</small>
++            <button className="btn btn-outline-danger btn-sm" onClick={() => setConfirmHide(true)} disabled={busy}>
++              Remove community
++            </button>
++          </div>
++        ) : (
++          <div className="alert alert-danger mb-0">
++            <p className="fw-medium mb-1">Remove &ldquo;{community.name}&rdquo;?</p>
++            <p className="small mb-2">
++              It will disappear for everyone, including you. Nothing is deleted, but only a
++              database administrator can bring it back.
++            </p>
++            <div className="d-flex justify-content-end gap-2">
++              <button className="btn btn-outline-secondary btn-sm" onClick={() => setConfirmHide(false)} disabled={busy}>Cancel</button>
++              <button className="btn btn-danger btn-sm" onClick={hide} disabled={busy}>
++                {busy ? 'Removing…' : 'Yes, remove it'}
++              </button>
++            </div>
++          </div>
++        )}
++      </div>
++    </div>
++  );
++}
+diff -ruN base/components/community/CommunityJoinButton.tsx src/components/community/CommunityJoinButton.tsx
+--- base/components/community/CommunityJoinButton.tsx	1970-01-01 01:00:00.000000000 +0100
++++ src/components/community/CommunityJoinButton.tsx	2026-11-14 17:46:51.398133889 +0000
+@@ -0,0 +1,49 @@
++'use client';
++
++import { useState } from 'react';
++import { requestToJoinCommunity } from '@/libs/communityPagesApi';
++import type { JoinRequestStatus } from '@/types/communityPages';
++
++interface Props {
++  communityId: string;
++  /** The viewer's latest request for this community, from CommunityDetail.myRequestStatus */
++  status: JoinRequestStatus | null;
++  onRequested?: () => void;
++}
++
++/** "Request membership" for people who aren't members of a closed community. */
++export default function CommunityJoinButton({ communityId, status, onRequested }: Props) {
++  const [busy, setBusy] = useState(false);
++  const [sent, setSent] = useState(false);
++  const [error, setError] = useState('');
++
++  async function request() {
++    setBusy(true); setError('');
++    try {
++      await requestToJoinCommunity(communityId);
++      setSent(true);
++      onRequested?.();
++    } catch (err) { setError(err instanceof Error ? err.message : 'Failed to send request'); }
++    finally { setBusy(false); }
++  }
++
++  if (sent || status === 'pending') {
++    return (
++      <div className="alert alert-info mb-0" role="status">
++        ⏳ Your request to join has been sent. The owner will approve or decline it.
++      </div>
++    );
++  }
++
++  return (
++    <>
++      {status === 'declined' && (
++        <p className="text-muted small mb-2">Your previous request was declined. You can ask again.</p>
++      )}
++      {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++      <button className="btn btn-primary" onClick={request} disabled={busy}>
++        {busy ? 'Sending…' : 'Request membership'}
++      </button>
++    </>
++  );
++}
+diff -ruN base/components/community/CommunityJoinRequests.tsx src/components/community/CommunityJoinRequests.tsx
+--- base/components/community/CommunityJoinRequests.tsx	1970-01-01 01:00:00.000000000 +0100
++++ src/components/community/CommunityJoinRequests.tsx	2026-11-14 17:46:51.397093054 +0000
+@@ -0,0 +1,59 @@
++'use client';
++
++import { useState } from 'react';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
++import { getCommunityJoinRequests, decideCommunityJoinRequest } from '@/libs/communityPagesApi';
++import type { CommunityJoinRequest } from '@/types/communityPages';
++
++interface Props { communityId: string; onChanged?: () => void; }
++
++function formatDate(iso: string) {
++  return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
++}
++
++/** Owner only: people who have asked to join, with Approve / Decline. Renders nothing when there are none. */
++export default function CommunityJoinRequests({ communityId, onChanged }: Props) {
++  const queryClient = useQueryClient();
++  const [busyId, setBusyId] = useState<string | null>(null);
++  const [error, setError] = useState('');
++
++  const { data: requests } = useQuery<CommunityJoinRequest[]>({
++    queryKey: ['community-join-requests', communityId],
++    queryFn: () => getCommunityJoinRequests(communityId),
++  });
++
++  async function decide(requestId: string, approve: boolean) {
++    setBusyId(requestId); setError('');
++    try {
++      await decideCommunityJoinRequest(requestId, approve);
++      queryClient.invalidateQueries({ queryKey: ['community-join-requests', communityId] });
++      queryClient.invalidateQueries({ queryKey: ['community-members', communityId] });
++      onChanged?.();
++    } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
++    finally { setBusyId(null); }
++  }
++
++  if (!requests || requests.length === 0) return null;
++
++  return (
++    <div className="card border-0 shadow-sm mb-4 border-start border-warning border-4">
++      <div className="card-header bg-white border-bottom py-2">
++        <h6 className="fw-semibold mb-0">
++          🙋 Membership requests <span className="badge bg-warning text-dark rounded-pill ms-1">{requests.length}</span>
++        </h6>
++      </div>
++      <div className="card-body py-2">
++        {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++        {requests.map((r) => (
++          <div key={r.requestId} className="d-flex justify-content-between align-items-center gap-2 py-1 border-bottom small">
++            <span>👤 <strong>{r.username}</strong> <span className="text-muted">&middot; {formatDate(r.createdAt)}</span></span>
++            <span className="d-flex gap-1 flex-shrink-0">
++              <button className="btn btn-success btn-sm py-0" onClick={() => decide(r.requestId, true)} disabled={busyId !== null}>Approve</button>
++              <button className="btn btn-outline-secondary btn-sm py-0" onClick={() => decide(r.requestId, false)} disabled={busyId !== null}>Decline</button>
++            </span>
++          </div>
++        ))}
++      </div>
++    </div>
++  );
++}
+diff -ruN base/components/community/CommunityLinks.tsx src/components/community/CommunityLinks.tsx
+--- base/components/community/CommunityLinks.tsx	1970-01-01 01:00:00.000000000 +0100
++++ src/components/community/CommunityLinks.tsx	2026-11-14 17:47:32.041911131 +0000
+@@ -0,0 +1,138 @@
++'use client';
++
++import { useState } from 'react';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
++import {
++  getCommunityLinks, postCommunityLink, patchCommunityLink, deleteCommunityLink,
++} from '@/libs/communityPagesApi';
++import type { CommunityLink } from '@/types/communityPages';
++
++interface Props { communityId: string; username: string; isMember: boolean; }
++
++function formatDate(iso: string) {
++  return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
++}
++
++/** Only http(s) references become clickable. Anything else is shown as text. */
++function isWebAddress(reference: string): boolean {
++  return /^https?:\/\//i.test(reference);
++}
++
++function LinkRow({ l, username, onChanged }: { l: CommunityLink; username: string; onChanged: () => void }) {
++  const isMine = l.username === username;
++  const [editing, setEditing] = useState(false);
++  const [reference, setReference] = useState(l.reference);
++  const [label, setLabel] = useState(l.label);
++  const [confirmDelete, setConfirmDelete] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  async function save() {
++    setBusy(true); setError('');
++    try { await patchCommunityLink(l.linkId, reference.trim(), label.trim()); setEditing(false); onChanged(); }
++    catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
++    finally { setBusy(false); }
++  }
++  async function remove() {
++    setBusy(true); setError('');
++    try { await deleteCommunityLink(l.linkId); onChanged(); }
++    catch (err) { setError(err instanceof Error ? err.message : 'Failed'); setBusy(false); setConfirmDelete(false); }
++  }
++
++  return (
++    <div className="py-2 border-bottom">
++      {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++      {!editing && (
++        <div className="d-flex justify-content-between align-items-start gap-2">
++          <div className="small" style={{ minWidth: 0 }}>
++            {l.label && <div className="fw-medium">🔗 {l.label}</div>}
++            <div className="text-break">
++              {isWebAddress(l.reference)
++                ? <a href={l.reference} target="_blank" rel="noopener noreferrer">{l.reference}</a>
++                : <code>{l.reference}</code>}
++            </div>
++            <div className="text-muted">👤 {l.username} &middot; {formatDate(l.createdAt)}</div>
++          </div>
++          {isMine && (
++            confirmDelete ? (
++              <span className="d-flex gap-1 flex-shrink-0">
++                <button className="btn btn-danger btn-sm py-0" onClick={remove} disabled={busy}>{busy ? '…' : 'Delete'}</button>
++                <button className="btn btn-outline-secondary btn-sm py-0" onClick={() => setConfirmDelete(false)} disabled={busy}>Cancel</button>
++              </span>
++            ) : (
++              <span className="d-flex gap-1 flex-shrink-0">
++                <button className="btn btn-outline-secondary btn-sm py-0" onClick={() => setEditing(true)} title="Edit link">✏️</button>
++                <button className="btn btn-outline-danger btn-sm py-0" onClick={() => setConfirmDelete(true)} title="Delete link">🗑️</button>
++              </span>
++            )
++          )}
++        </div>
++      )}
++      {editing && (
++        <>
++          <input className="form-control form-control-sm mb-2" placeholder="Reference *" value={reference} onChange={(e) => setReference(e.target.value)} disabled={busy} />
++          <input className="form-control form-control-sm mb-2" placeholder="Label (optional)" value={label} onChange={(e) => setLabel(e.target.value)} disabled={busy} />
++          <div className="d-flex justify-content-end gap-2">
++            <button className="btn btn-outline-secondary btn-sm" onClick={() => { setEditing(false); setReference(l.reference); setLabel(l.label); }} disabled={busy}>Cancel</button>
++            <button className="btn btn-primary btn-sm" onClick={save} disabled={!reference.trim() || busy}>{busy ? 'Saving…' : 'Save'}</button>
++          </div>
++        </>
++      )}
++    </div>
++  );
++}
++
++/** Document links for a community. Members add; the person who added one can edit or delete it. */
++export default function CommunityLinks({ communityId, username, isMember }: Props) {
++  const queryClient = useQueryClient();
++  const [open, setOpen] = useState(false);
++  const [reference, setReference] = useState('');
++  const [label, setLabel] = useState('');
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  const { data: links, isLoading, isError } = useQuery<CommunityLink[]>({
++    queryKey: ['community-links', communityId],
++    queryFn: () => getCommunityLinks(communityId),
++  });
++  function refresh() { queryClient.invalidateQueries({ queryKey: ['community-links', communityId] }); }
++
++  async function add() {
++    setBusy(true); setError('');
++    try {
++      await postCommunityLink(communityId, reference.trim(), label.trim());
++      setReference(''); setLabel(''); setOpen(false); refresh();
++    } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
++    finally { setBusy(false); }
++  }
++
++  return (
++    <div className="card border-0 shadow-sm mb-4">
++      <div className="card-header bg-white border-bottom py-2 d-flex justify-content-between align-items-center">
++        <h6 className="fw-semibold mb-0">
++          🔗 Linked documents {links && <span className="badge bg-secondary rounded-pill ms-1">{links.length}</span>}
++        </h6>
++        {isMember && !open && <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}>+ Add link</button>}
++      </div>
++      <div className="card-body py-2">
++        {open && (
++          <div className="card border-0 bg-light mb-3">
++            <div className="card-body py-2">
++              <input className="form-control form-control-sm mb-2" placeholder="Document reference *" value={reference} onChange={(e) => setReference(e.target.value)} disabled={busy} autoFocus />
++              <input className="form-control form-control-sm mb-2" placeholder="Label (optional)" value={label} onChange={(e) => setLabel(e.target.value)} disabled={busy} />
++              {error && <div className="alert alert-danger py-1 small mb-2">{error}</div>}
++              <div className="d-flex justify-content-end gap-2">
++                <button className="btn btn-outline-secondary btn-sm" onClick={() => { setOpen(false); setError(''); }} disabled={busy}>Cancel</button>
++                <button className="btn btn-primary btn-sm" onClick={add} disabled={!reference.trim() || busy}>{busy ? 'Saving…' : 'Add'}</button>
++              </div>
++            </div>
++          </div>
++        )}
++        {isLoading && <span className="spinner-border spinner-border-sm text-muted" />}
++        {isError && <p className="text-muted small mb-0">Could not load links.</p>}
++        {links && links.length === 0 && <p className="text-muted small mb-0">No linked documents yet.</p>}
++        {links?.map((l) => <LinkRow key={l.linkId} l={l} username={username} onChanged={refresh} />)}
++      </div>
++    </div>
++  );
++}
+diff -ruN base/libs/communitiesApi.ts src/libs/communitiesApi.ts
+--- base/libs/communitiesApi.ts	2026-11-14 17:43:05.736601531 +0000
++++ src/libs/communitiesApi.ts	2026-11-14 17:46:51.390148890 +0000
+@@ -17,6 +17,7 @@
+   name: string;
+   description: string;
+   username: string;
++  classification?: string;   // code from libs/communityConfig.ts; defaults to open
+ }): Promise<Community> {
+   const res = await fetch(`${NOTES_API}/api/communities`, {
+     method: 'POST',
+diff -ruN base/libs/communitiesRepository.ts src/libs/communitiesRepository.ts
+--- base/libs/communitiesRepository.ts	2026-11-14 17:43:05.736541754 +0000
++++ src/libs/communitiesRepository.ts	2026-11-14 17:44:44.841960674 +0000
+@@ -30,14 +30,15 @@
+ // Communities
+ // ---------------------------------------------------------------------------
+ 
+-// Returns all communities the user is a member of (or created)
++// Returns all communities the user is a member of (or created), excluding hidden ones
+ export async function getUserCommunities(username: string): Promise<Community[]> {
+   const rows = await notesQuery<CommunityRow>(
+     `SELECT c.community_id, c.name, c.description, c.created_by, c.created_at,
+             (SELECT COUNT(*)::text FROM community_members
+              WHERE community_id = c.community_id) AS member_count
+      FROM communities c
+-     WHERE c.community_id IN (
++     WHERE NOT c.hidden
++       AND c.community_id IN (
+        SELECT community_id FROM community_members WHERE username = $1
+      )
+      ORDER BY c.name ASC`,
+@@ -146,6 +147,14 @@
+   );
+   if (rows.length === 0) return null;
+ 
++  // If they had asked to join, that request is now settled
++  await notesQuery(
++    `UPDATE community_join_requests
++     SET status = 'approved', decided_at = NOW(), decided_by = $3
++     WHERE community_id = $1 AND username = $2 AND status = 'pending'`,
++    [communityId, newMemberUsername, requestingUser]
++  );
++
+   return {
+     memberId: rows[0].member_id,
+     communityId: rows[0].community_id,
+diff -ruN base/libs/communityConfig.ts src/libs/communityConfig.ts
+--- base/libs/communityConfig.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/libs/communityConfig.ts	2026-11-14 17:43:28.709688833 +0000
+@@ -0,0 +1,29 @@
++// Community classifications. Safe to import from client and server code.
++//
++// The CODE is what's stored in the database; the LABEL is what users see.
++// Rename labels freely. To add or remove a code, also update the CHECK
++// constraint in scripts/migrate-community-enhancements.js and re-run it.
++
++export const COMMUNITY_CLASSIFICATIONS = [
++  { code: 'open', label: 'Open' },
++  { code: 'closed_1', label: 'Closed 1' },
++  { code: 'closed_2', label: 'Closed 2' },
++  { code: 'closed_3', label: 'Closed 3' },
++] as const;
++
++export type CommunityClassification = (typeof COMMUNITY_CLASSIFICATIONS)[number]['code'];
++
++export const DEFAULT_CLASSIFICATION: CommunityClassification = 'open';
++
++export function isValidClassification(value: unknown): value is CommunityClassification {
++  return COMMUNITY_CLASSIFICATIONS.some((c) => c.code === value);
++}
++
++/** Closed = only members can see anything beyond the title. */
++export function isClosedClassification(value: string): boolean {
++  return value !== 'open';
++}
++
++export function classificationLabel(value: string): string {
++  return COMMUNITY_CLASSIFICATIONS.find((c) => c.code === value)?.label ?? value;
++}
+diff -ruN base/libs/communityFilesRepository.ts src/libs/communityFilesRepository.ts
+--- base/libs/communityFilesRepository.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/libs/communityFilesRepository.ts	2026-11-14 17:44:44.846135657 +0000
+@@ -0,0 +1,137 @@
++// Documents (uploaded files) and document links for a community.
++// Mirrors documentsRepository.ts / linksRepository.ts for contacts.
++//
++// Who can do what is decided in the routes with getCommunityAccess():
++//   view      → anyone for an open community, members only for a closed one
++//   add       → members
++//   edit/delete → the person who added it (enforced here in SQL)
++
++import { notesQuery } from './notesDb';
++import type { CommunityDocument, CommunityLink } from '@/types/communityPages';
++
++// ---------------------------------------------------------------------------
++// Documents
++// ---------------------------------------------------------------------------
++
++interface DocumentRow {
++  document_id: string; community_id: string; username: string; filename: string;
++  mime_type: string; file_size: number; category: string; created_at: Date;
++}
++
++// One column list for every query. file_data is deliberately NOT in it:
++// list queries stay fast and the bytes are only read for a download.
++const DOC_COLUMNS =
++  `document_id, community_id, username, filename, mime_type, file_size, category, created_at`;
++
++const toDocument = (r: DocumentRow): CommunityDocument => ({
++  documentId: r.document_id, communityId: r.community_id, username: r.username,
++  filename: r.filename, mimeType: r.mime_type, fileSize: r.file_size,
++  category: r.category ?? '', createdAt: r.created_at.toISOString(),
++});
++
++export async function getCommunityDocuments(communityId: string): Promise<CommunityDocument[]> {
++  const rows = await notesQuery<DocumentRow>(
++    `SELECT ${DOC_COLUMNS} FROM community_documents
++     WHERE community_id = $1 ORDER BY created_at DESC`,
++    [communityId]
++  );
++  return rows.map(toDocument);
++}
++
++/** Metadata only — used to find which community a document belongs to. */
++export async function getCommunityDocumentMeta(documentId: string): Promise<CommunityDocument | null> {
++  const rows = await notesQuery<DocumentRow>(
++    `SELECT ${DOC_COLUMNS} FROM community_documents WHERE document_id = $1`,
++    [documentId]
++  );
++  return rows.length ? toDocument(rows[0]) : null;
++}
++
++export async function getCommunityDocumentData(documentId: string): Promise<Buffer | null> {
++  const rows = await notesQuery<{ file_data: Buffer }>(
++    `SELECT file_data FROM community_documents WHERE document_id = $1`,
++    [documentId]
++  );
++  return rows.length ? rows[0].file_data : null;
++}
++
++export async function createCommunityDocument(
++  communityId: string, username: string, filename: string, mimeType: string,
++  fileSize: number, category: string, fileData: Buffer
++): Promise<CommunityDocument> {
++  const rows = await notesQuery<DocumentRow>(
++    `INSERT INTO community_documents
++       (community_id, username, filename, mime_type, file_size, category, file_data)
++     VALUES ($1, $2, $3, $4, $5, $6, $7)
++     RETURNING ${DOC_COLUMNS}`,
++    [communityId, username, filename, mimeType, fileSize, category, fileData]
++  );
++  return toDocument(rows[0]);
++}
++
++// Only the uploader can delete
++export async function deleteCommunityDocument(documentId: string, username: string): Promise<boolean> {
++  const rows = await notesQuery<{ document_id: string }>(
++    `DELETE FROM community_documents
++     WHERE document_id = $1 AND username = $2 RETURNING document_id`,
++    [documentId, username]
++  );
++  return rows.length > 0;
++}
++
++// ---------------------------------------------------------------------------
++// Links
++// ---------------------------------------------------------------------------
++
++interface LinkRow {
++  link_id: string; community_id: string; username: string; reference: string;
++  label: string; created_at: Date; updated_at: Date;
++}
++
++const LINK_COLUMNS = `link_id, community_id, username, reference, label, created_at, updated_at`;
++
++const toLink = (r: LinkRow): CommunityLink => ({
++  linkId: r.link_id, communityId: r.community_id, username: r.username,
++  reference: r.reference, label: r.label,
++  createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
++});
++
++export async function getCommunityLinks(communityId: string): Promise<CommunityLink[]> {
++  const rows = await notesQuery<LinkRow>(
++    `SELECT ${LINK_COLUMNS} FROM community_links
++     WHERE community_id = $1 ORDER BY created_at DESC`,
++    [communityId]
++  );
++  return rows.map(toLink);
++}
++
++export async function createCommunityLink(
++  communityId: string, username: string, reference: string, label: string
++): Promise<CommunityLink> {
++  const rows = await notesQuery<LinkRow>(
++    `INSERT INTO community_links (community_id, username, reference, label)
++     VALUES ($1, $2, $3, $4) RETURNING ${LINK_COLUMNS}`,
++    [communityId, username, reference, label]
++  );
++  return toLink(rows[0]);
++}
++
++// Only the person who added the link can change it
++export async function updateCommunityLink(
++  linkId: string, username: string, reference: string, label: string
++): Promise<CommunityLink | null> {
++  const rows = await notesQuery<LinkRow>(
++    `UPDATE community_links SET reference = $1, label = $2
++     WHERE link_id = $3 AND username = $4 RETURNING ${LINK_COLUMNS}`,
++    [reference, label, linkId, username]
++  );
++  return rows.length ? toLink(rows[0]) : null;
++}
++
++export async function deleteCommunityLink(linkId: string, username: string): Promise<boolean> {
++  const rows = await notesQuery<{ link_id: string }>(
++    `DELETE FROM community_links WHERE link_id = $1 AND username = $2 RETURNING link_id`,
++    [linkId, username]
++  );
++  return rows.length > 0;
++}
+diff -ruN base/libs/communityGuard.ts src/libs/communityGuard.ts
+--- base/libs/communityGuard.ts	1970-01-01 01:00:00.000000000 +0100
++++ src/libs/communityGuard.ts	2026-11-14 17:44:44.847583696 +0000
+@@ -0,0 +1,55 @@
++// SERVER ONLY — one check for "may this user see inside this community?"
++//
++// Use at the top of every route that returns community content:
++//
++//   const gate = await requireCommunityView(communityId, caller.username);
++//   if ('response' in gate) return gate.response;
++//   // gate.access.isMember / isCreator are available from here on
++//
++// Open community   → everyone signed in can view.
++// Closed community → members only (403 for everyone else).
++// Hidden or unknown community → 404, for everyone.
++
++import { NextResponse } from 'next/server';
++import { getCommunityAccess, type CommunityAccess } from './communityPagesRepository';
++
++export const COMMUNITY_ID =
++  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++function fail(status: number, error: string, message: string) {
++  return { response: NextResponse.json({ error, message }, { status }) };
++}
++
++/** Community exists and isn't hidden. Says nothing about whether the caller may view it. */
++export async function requireCommunity(
++  communityId: string, username: string
++): Promise<{ access: CommunityAccess } | { response: NextResponse }> {
++  if (!COMMUNITY_ID.test(communityId)) return fail(400, 'Bad Request', 'Invalid community ID.');
++  const access = await getCommunityAccess(communityId, username);
++  if (!access) return fail(404, 'Not Found', 'Community not found.');
++  return { access };
++}
++
++/** As requireCommunity, and the caller is allowed to see its content. */
++export async function requireCommunityView(
++  communityId: string, username: string
++): Promise<{ access: CommunityAccess } | { response: NextResponse }> {
++  const gate = await requireCommunity(communityId, username);
++  if ('response' in gate) return gate;
++  if (!gate.access.canView) {
++    return fail(403, 'Forbidden', 'This is a closed community. Only members can see its content.');
++  }
++  return gate;
++}
++
++/** As requireCommunity, and the caller is a member. */
++export async function requireCommunityMember(
++  communityId: string, username: string
++): Promise<{ access: CommunityAccess } | { response: NextResponse }> {
++  const gate = await requireCommunity(communityId, username);
++  if ('response' in gate) return gate;
++  if (!gate.access.isMember) {
++    return fail(403, 'Forbidden', 'Only community members can do this.');
++  }
++  return gate;
++}
+diff -ruN base/libs/communityNotify.ts src/libs/communityNotify.ts
+--- base/libs/communityNotify.ts	2026-11-14 17:43:05.736685056 +0000
++++ src/libs/communityNotify.ts	2026-11-14 17:46:05.187067944 +0000
+@@ -71,3 +71,61 @@
+     }
+   })();
+ }
++
++// ---------------------------------------------------------------------------
++// Membership requests
++// ---------------------------------------------------------------------------
++
++/** Tells the owner someone has asked to join. Fire-and-forget: never throws. */
++export function notifyOwnerOfJoinRequest(opts: {
++  communityId: string;
++  communityName: string;
++  owner: string;
++  requester: string;
++}): void {
++  (async () => {
++    try {
++      const appUrl = process.env.NEXTAUTH_URL ?? '';
++      await send(
++        [toAddress(opts.owner)],
++        `[${opts.communityName}] Membership request from ${opts.requester}`,
++        [
++          `${opts.requester} has asked to join the ${opts.communityName} community.`,
++          '',
++          appUrl
++            ? `Approve or decline: ${appUrl}/communities/${opts.communityId}`
++            : 'Open the community page to approve or decline.',
++        ].join('\n')
++      );
++    } catch (err) {
++      console.error('Join request notification failed:', err);
++    }
++  })();
++}
++
++/** Tells the requester what the owner decided. Fire-and-forget: never throws. */
++export function notifyRequesterOfDecision(opts: {
++  communityId: string;
++  communityName: string;
++  requester: string;
++  approved: boolean;
++}): void {
++  (async () => {
++    try {
++      const appUrl = process.env.NEXTAUTH_URL ?? '';
++      await send(
++        [toAddress(opts.requester)],
++        `[${opts.communityName}] Membership request ${opts.approved ? 'approved' : 'declined'}`,
++        [
++          opts.approved
++            ? `Your request to join the ${opts.communityName} community has been approved.`
++            : `Your request to join the ${opts.communityName} community has been declined.`,
++          '',
++          opts.approved && appUrl ? `Open the community: ${appUrl}/communities/${opts.communityId}` : '',
++        ].join('\n')
++      );
++    } catch (err) {
++      console.error('Join decision notification failed:', err);
++    }
++  })();
++}
+diff -ruN base/libs/communityPagesApi.ts src/libs/communityPagesApi.ts
+--- base/libs/communityPagesApi.ts	2026-11-14 17:43:05.736670839 +0000
++++ src/libs/communityPagesApi.ts	2026-11-14 17:46:51.389911230 +0000
+@@ -1,6 +1,7 @@
+ import type {
+   CommunityCardData, CommunityDetail, CommunityPoc,
+   CommunityNote, CommunityHeadline, CommunityMeeting,
++  CommunityJoinRequest, CommunityDocument, CommunityLink,
+ } from '@/types/communityPages';
+ 
+ const NOTES_API = process.env.NEXT_PUBLIC_NOTES_API_URL ?? 'http://localhost:3000';
+@@ -84,3 +85,93 @@
+   const res = await fetch(`${NOTES_API}/api/communities/${communityId}/contacts`, { cache: 'no-store' });
+   return ok(res, 'Failed to load contacts');
+ }
++
++// ---------------------------------------------------------------------------
++// Community enhancements. None of these send a username: the server always
++// takes the acting user from the signed-in session.
++// ---------------------------------------------------------------------------
++
++async function okVoid(res: Response, fallback: string): Promise<void> {
++  if (!res.ok) {
++    const err = await res.json().catch(() => ({}));
++    throw new Error(err.message ?? `${fallback}: ${res.status}`);
++  }
++}
++
++// ---- Edit + hide (owner) ----
++export async function updateCommunity(
++  communityId: string,
++  payload: { name: string; description: string; classification: string }
++): Promise<CommunityDetail> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}`, {
++    method: 'PATCH', headers: json, body: JSON.stringify(payload),
++  });
++  return ok(res, 'Failed to save community');
++}
++
++/** Hides the community (nothing is deleted; a database administrator can restore it). */
++export async function hideCommunity(communityId: string): Promise<void> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}`, { method: 'DELETE' });
++  return okVoid(res, 'Failed to remove community');
++}
++
++// ---- Membership requests ----
++export async function requestToJoinCommunity(communityId: string): Promise<CommunityJoinRequest> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}/join-requests`, { method: 'POST' });
++  return ok(res, 'Failed to send request');
++}
++export async function getCommunityJoinRequests(communityId: string): Promise<CommunityJoinRequest[]> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}/join-requests`, { cache: 'no-store' });
++  return ok(res, 'Failed to load requests');
++}
++export async function decideCommunityJoinRequest(requestId: string, approve: boolean): Promise<void> {
++  const res = await fetch(`${NOTES_API}/api/communities/join-requests/${requestId}`, {
++    method: 'PATCH', headers: json, body: JSON.stringify({ decision: approve ? 'approve' : 'decline' }),
++  });
++  return okVoid(res, 'Failed to save decision');
++}
++
++// ---- Documents ----
++export async function getCommunityDocuments(communityId: string): Promise<CommunityDocument[]> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}/documents`, { cache: 'no-store' });
++  return ok(res, 'Failed to load documents');
++}
++export async function uploadCommunityDocument(
++  communityId: string, file: File, category: string
++): Promise<CommunityDocument> {
++  const form = new FormData();
++  form.append('category', category);
++  form.append('file', file);
++  // No Content-Type header: the browser sets the multipart boundary itself
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}/documents`, { method: 'POST', body: form });
++  return ok(res, 'Failed to upload document');
++}
++export function communityDocumentDownloadUrl(documentId: string): string {
++  return `${NOTES_API}/api/communities/documents/${documentId}`;
++}
++export async function deleteCommunityDocument(documentId: string): Promise<void> {
++  const res = await fetch(`${NOTES_API}/api/communities/documents/${documentId}`, { method: 'DELETE' });
++  return okVoid(res, 'Failed to delete document');
++}
++
++// ---- Links ----
++export async function getCommunityLinks(communityId: string): Promise<CommunityLink[]> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}/links`, { cache: 'no-store' });
++  return ok(res, 'Failed to load links');
++}
++export async function postCommunityLink(communityId: string, reference: string, label: string): Promise<CommunityLink> {
++  const res = await fetch(`${NOTES_API}/api/communities/${communityId}/links`, {
++    method: 'POST', headers: json, body: JSON.stringify({ reference, label }),
++  });
++  return ok(res, 'Failed to save link');
++}
++export async function patchCommunityLink(linkId: string, reference: string, label: string): Promise<CommunityLink> {
++  const res = await fetch(`${NOTES_API}/api/communities/links/${linkId}`, {
++    method: 'PATCH', headers: json, body: JSON.stringify({ reference, label }),
++  });
++  return ok(res, 'Failed to update link');
++}
++export async function deleteCommunityLink(linkId: string): Promise<void> {
++  const res = await fetch(`${NOTES_API}/api/communities/links/${linkId}`, { method: 'DELETE' });
++  return okVoid(res, 'Failed to delete link');
++}
+diff -ruN base/libs/communityPagesRepository.ts src/libs/communityPagesRepository.ts
+--- base/libs/communityPagesRepository.ts	2026-11-14 17:43:05.736127020 +0000
++++ src/libs/communityPagesRepository.ts	2026-11-14 17:49:21.394886662 +0000
+@@ -1,17 +1,23 @@
+ import { toDateOnly } from './dateOnly';
+ import { notesQuery } from './notesDb';
++import { isClosedClassification } from './communityConfig';
+ import type {
+   CommunityCardData, CommunityDetail, CommunityPoc,
+   CommunityNote, CommunityHeadline, CommunityMeeting,
++  CommunityJoinRequest, JoinRequestStatus,
+ } from '@/types/communityPages';
+ 
+ // ---------------------------------------------------------------------------
+ // Permission helpers
+ // ---------------------------------------------------------------------------
+ 
++// A hidden community behaves as if it doesn't exist, so these are false for it.
+ export async function isCommunityMember(communityId: string, username: string): Promise<boolean> {
+   const rows = await notesQuery<{ member_id: string }>(
+-    `SELECT member_id FROM community_members WHERE community_id = $1 AND username = $2`,
++    `SELECT m.member_id
++     FROM community_members m
++     JOIN communities c ON c.community_id = m.community_id
++     WHERE m.community_id = $1 AND m.username = $2 AND NOT c.hidden`,
+     [communityId, username]
+   );
+   return rows.length > 0;
+@@ -19,42 +25,84 @@
+ 
+ export async function isCommunityCreator(communityId: string, username: string): Promise<boolean> {
+   const rows = await notesQuery<{ community_id: string }>(
+-    `SELECT community_id FROM communities WHERE community_id = $1 AND created_by = $2`,
++    `SELECT community_id FROM communities
++     WHERE community_id = $1 AND created_by = $2 AND NOT hidden`,
+     [communityId, username]
+   );
+   return rows.length > 0;
+ }
+ 
++export interface CommunityAccess {
++  name: string;
++  classification: string;
++  createdBy: string;
++  isMember: boolean;
++  isCreator: boolean;
++  /** Open communities: everyone. Closed communities: members only. */
++  canView: boolean;
++}
++
++/** Who the user is to this community. null = not found (or hidden). */
++export async function getCommunityAccess(
++  communityId: string, username: string
++): Promise<CommunityAccess | null> {
++  const rows = await notesQuery<{
++    name: string; classification: string; created_by: string; is_member: boolean;
++  }>(
++    `SELECT c.name, c.classification, c.created_by,
++            EXISTS (SELECT 1 FROM community_members m
++                    WHERE m.community_id = c.community_id AND m.username = $2) AS is_member
++     FROM communities c
++     WHERE c.community_id = $1 AND NOT c.hidden`,
++    [communityId, username]
++  );
++  if (!rows.length) return null;
++  const r = rows[0];
++  return {
++    name: r.name,
++    classification: r.classification,
++    createdBy: r.created_by,
++    isMember: r.is_member,
++    isCreator: r.created_by === username,
++    canView: r.is_member || !isClosedClassification(r.classification),
++  };
++}
++
+ // ---------------------------------------------------------------------------
+ // Listing + detail
+ // ---------------------------------------------------------------------------
+ 
+ interface CardRow {
+   community_id: string; name: string; description: string; created_by: string;
+-  created_at: Date; member_count: string; is_member: boolean;
++  created_at: Date; member_count: string; is_member: boolean; classification: string;
+ }
+ 
++// Closed community + not a member → the title is the ONLY thing sent to the browser.
+ function toCard(r: CardRow, username: string): CommunityCardData {
++  const restricted = isClosedClassification(r.classification) && !r.is_member;
+   return {
+     communityId: r.community_id,
+     name: r.name,
+-    description: r.description,
+-    createdBy: r.created_by,
++    description: restricted ? '' : r.description,
++    createdBy: restricted ? '' : r.created_by,
+     createdAt: r.created_at.toISOString(),
+-    memberCount: parseInt(r.member_count, 10),
++    memberCount: restricted ? 0 : parseInt(r.member_count, 10),
+     isCreator: r.created_by === username,
+     isMember: r.is_member,
++    classification: r.classification,
++    restricted,
+   };
+ }
+ 
+-// ALL communities — user's own first, then the rest alphabetically
++// ALL visible (not hidden) communities — user's own first, then the rest alphabetically
+ export async function getAllCommunities(username: string): Promise<CommunityCardData[]> {
+   const rows = await notesQuery<CardRow>(
+-    `SELECT c.community_id, c.name, c.description, c.created_by, c.created_at,
++    `SELECT c.community_id, c.name, c.description, c.created_by, c.created_at, c.classification,
+             (SELECT COUNT(*)::text FROM community_members m WHERE m.community_id = c.community_id) AS member_count,
+             EXISTS (SELECT 1 FROM community_members m
+                     WHERE m.community_id = c.community_id AND m.username = $1) AS is_member
+      FROM communities c
++     WHERE NOT c.hidden
+      ORDER BY (c.created_by = $1) DESC, c.name ASC`,
+     [username]
+   );
+@@ -64,30 +112,46 @@
+ export async function getCommunityDetail(
+   communityId: string, username: string
+ ): Promise<CommunityDetail | null> {
+-  const rows = await notesQuery<CardRow & { group_id: string | null; group_name: string | null }>(
+-    `SELECT c.community_id, c.name, c.description, c.created_by, c.created_at,
++  const rows = await notesQuery<CardRow & {
++    group_id: string | null; group_name: string | null;
++    my_request_status: JoinRequestStatus | null; pending_count: string;
++  }>(
++    `SELECT c.community_id, c.name, c.description, c.created_by, c.created_at, c.classification,
+             (SELECT COUNT(*)::text FROM community_members m WHERE m.community_id = c.community_id) AS member_count,
+             EXISTS (SELECT 1 FROM community_members m
+                     WHERE m.community_id = c.community_id AND m.username = $2) AS is_member,
+-            g.group_id, g.name AS group_name
++            g.group_id, g.name AS group_name,
++            (SELECT r.status FROM community_join_requests r
++             WHERE r.community_id = c.community_id AND r.username = $2
++             ORDER BY r.created_at DESC LIMIT 1) AS my_request_status,
++            (SELECT COUNT(*)::text FROM community_join_requests r
++             WHERE r.community_id = c.community_id AND r.status = 'pending') AS pending_count
+      FROM communities c
+      LEFT JOIN meeting_groups g ON g.community_id = c.community_id
+-     WHERE c.community_id = $1`,
++     WHERE c.community_id = $1 AND NOT c.hidden`,
+     [communityId, username]
+   );
+   if (!rows.length) return null;
+-  return { ...toCard(rows[0], username), groupId: rows[0].group_id, groupName: rows[0].group_name };
++  const r = rows[0];
++  const card = toCard(r, username);
++  return {
++    ...card,
++    groupId: card.restricted ? null : r.group_id,
++    groupName: card.restricted ? null : r.group_name,
++    myRequestStatus: r.my_request_status,
++    pendingRequestCount: card.isCreator ? parseInt(r.pending_count, 10) : 0,
++  };
+ }
+ 
+ // Create a community AND its email group in one go; creator becomes a
+ // member of the community and admin of the group.
+ export async function createCommunityWithGroup(
+-  name: string, description: string, createdBy: string
++  name: string, description: string, createdBy: string, classification = 'open'
+ ): Promise<CommunityDetail> {
+   const c = (await notesQuery<{ community_id: string }>(
+-    `INSERT INTO communities (name, description, created_by)
+-     VALUES ($1, $2, $3) RETURNING community_id`,
+-    [name, description, createdBy]
++    `INSERT INTO communities (name, description, created_by, classification)
++     VALUES ($1, $2, $3, $4) RETURNING community_id`,
++    [name, description, createdBy, classification]
+   ))[0];
+ 
+   await notesQuery(
+@@ -112,6 +176,128 @@
+ }
+ 
+ // ---------------------------------------------------------------------------
++// Edit + hide (owner only)
++// ---------------------------------------------------------------------------
++
++// Update title, description and classification. The linked email group is
++// renamed to match. Returns null when the caller isn't the owner.
++export async function updateCommunity(
++  communityId: string, username: string,
++  name: string, description: string, classification: string
++): Promise<CommunityDetail | null> {
++  const rows = await notesQuery<{ community_id: string }>(
++    `WITH updated AS (
++       UPDATE communities
++       SET name = $3, description = $4, classification = $5
++       WHERE community_id = $1 AND created_by = $2 AND NOT hidden
++       RETURNING community_id
++     ), renamed AS (
++       UPDATE meeting_groups g SET name = $3
++       FROM updated u WHERE g.community_id = u.community_id
++     )
++     SELECT community_id FROM updated`,
++    [communityId, username, name, description, classification]
++  );
++  if (!rows.length) return null;
++  return getCommunityDetail(communityId, username);
++}
++
++// "Delete" = hide. Nothing is removed; a database administrator can bring the
++// community back by setting hidden = false. Any open membership requests are
++// declined so they don't reappear later.
++export async function hideCommunity(communityId: string, username: string): Promise<boolean> {
++  const rows = await notesQuery<{ community_id: string }>(
++    `WITH hidden_now AS (
++       UPDATE communities
++       SET hidden = true, hidden_at = NOW(), hidden_by = $2
++       WHERE community_id = $1 AND created_by = $2 AND NOT hidden
++       RETURNING community_id
++     ), closed_requests AS (
++       UPDATE community_join_requests r
++       SET status = 'declined', decided_at = NOW(), decided_by = $2
++       FROM hidden_now h
++       WHERE r.community_id = h.community_id AND r.status = 'pending'
++     )
++     SELECT community_id FROM hidden_now`,
++    [communityId, username]
++  );
++  return rows.length > 0;
++}
++
++// ---------------------------------------------------------------------------
++// Membership requests
++// ---------------------------------------------------------------------------
++
++interface JoinRequestRow {
++  request_id: string; community_id: string; username: string;
++  status: JoinRequestStatus; created_at: Date;
++}
++const toJoinRequest = (r: JoinRequestRow): CommunityJoinRequest => ({
++  requestId: r.request_id, communityId: r.community_id, username: r.username,
++  status: r.status, createdAt: r.created_at.toISOString(),
++});
++
++// Ask to join. Returns null when there is nothing to create: the user is
++// already a member, already has a pending request, or the community is hidden.
++export async function createJoinRequest(
++  communityId: string, username: string
++): Promise<CommunityJoinRequest | null> {
++  const rows = await notesQuery<JoinRequestRow>(
++    `INSERT INTO community_join_requests (community_id, username)
++     SELECT c.community_id, $2::varchar
++     FROM communities c
++     WHERE c.community_id = $1 AND NOT c.hidden
++       AND NOT EXISTS (SELECT 1 FROM community_members m
++                       WHERE m.community_id = c.community_id AND m.username = $2::varchar)
++     ON CONFLICT (community_id, username) WHERE status = 'pending' DO NOTHING
++     RETURNING request_id, community_id, username, status, created_at`,
++    [communityId, username]
++  );
++  return rows.length ? toJoinRequest(rows[0]) : null;
++}
++
++// Pending requests — only returned to the community's owner (null otherwise)
++export async function getPendingJoinRequests(
++  communityId: string, username: string
++): Promise<CommunityJoinRequest[] | null> {
++  if (!(await isCommunityCreator(communityId, username))) return null;
++  const rows = await notesQuery<JoinRequestRow>(
++    `SELECT request_id, community_id, username, status, created_at
++     FROM community_join_requests
++     WHERE community_id = $1 AND status = 'pending'
++     ORDER BY created_at ASC`,
++    [communityId]
++  );
++  return rows.map(toJoinRequest);
++}
++
++// Approve or decline — owner only, and only while the request is pending.
++// Approving adds the requester as a member in the same statement.
++export async function decideJoinRequest(
++  requestId: string, ownerUsername: string, approve: boolean
++): Promise<{ communityId: string; communityName: string; username: string } | null> {
++  const rows = await notesQuery<{ community_id: string; name: string; username: string }>(
++    `WITH decided AS (
++       UPDATE community_join_requests r
++       SET status = CASE WHEN $3::boolean THEN 'approved' ELSE 'declined' END,
++           decided_at = NOW(), decided_by = $2
++       FROM communities c
++       WHERE r.request_id = $1 AND r.status = 'pending'
++         AND c.community_id = r.community_id AND c.created_by = $2 AND NOT c.hidden
++       RETURNING r.community_id, r.username, c.name
++     ), added AS (
++       INSERT INTO community_members (community_id, username)
++       SELECT community_id, username FROM decided WHERE $3::boolean
++       ON CONFLICT DO NOTHING
++     )
++     SELECT community_id, name, username FROM decided`,
++    [requestId, ownerUsername, approve]
++  );
++  if (!rows.length) return null;
++  return { communityId: rows[0].community_id, communityName: rows[0].name, username: rows[0].username };
++}
++
++// ---------------------------------------------------------------------------
+ // PoC
+ // ---------------------------------------------------------------------------
+ 
+diff -ruN base/types/communityPages.ts src/types/communityPages.ts
+--- base/types/communityPages.ts	2026-11-14 17:43:05.736737274 +0000
++++ src/types/communityPages.ts	2026-11-14 17:43:34.010728798 +0000
+@@ -1,17 +1,55 @@
+ export interface CommunityCardData {
+   communityId: string;
+   name: string;
+-  description: string;
+-  createdBy: string;
++  description: string;         // '' when restricted
++  createdBy: string;           // '' when restricted
+   createdAt: string;
+-  memberCount: number;
++  memberCount: number;         // 0 when restricted
+   isCreator: boolean;
+   isMember: boolean;
++  classification: string;      // code from libs/communityConfig.ts
++  /** Closed community and the viewer isn't a member: only the title is available. */
++  restricted: boolean;
+ }
+ 
++export type JoinRequestStatus = 'pending' | 'approved' | 'declined';
++
+ export interface CommunityDetail extends CommunityCardData {
+-  groupId: string | null;      // the linked email group (always set for new communities)
++  groupId: string | null;      // the linked email group (null when restricted)
+   groupName: string | null;
++  /** The viewer's latest membership request, if they have made one. */
++  myRequestStatus: JoinRequestStatus | null;
++  /** Requests waiting for a decision. Only counted for the owner; 0 for everyone else. */
++  pendingRequestCount: number;
++}
++
++export interface CommunityJoinRequest {
++  requestId: string;
++  communityId: string;
++  username: string;
++  status: JoinRequestStatus;
++  createdAt: string;
++}
++
++export interface CommunityDocument {
++  documentId: string;
++  communityId: string;
++  username: string;
++  filename: string;
++  mimeType: string;
++  fileSize: number;
++  category: string;
++  createdAt: string;
++}
++
++export interface CommunityLink {
++  linkId: string;
++  communityId: string;
++  username: string;
++  reference: string;
++  label: string;
++  createdAt: string;
++  updatedAt: string;
+ }
+ 
+ export interface CommunityPoc {

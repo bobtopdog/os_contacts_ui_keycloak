@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMyCommunityNote, createCommunityNote, isCommunityMember } from '@/libs/communityPagesRepository';
+import { requireCommunityView } from '@/libs/communityGuard';
 import { requireUser } from '@/libs/currentUser';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -10,6 +11,8 @@ export async function GET(request: NextRequest, { params }: Ctx) {
   const caller = await requireUser();
   if ('response' in caller) return caller.response;
   const { communityId } = await params;
+  const gate = await requireCommunityView(communityId, caller.username);
+  if ('response' in gate) return gate.response;
   const username = caller.username;
   if (!UUID.test(communityId) || !username) return NextResponse.json({ error: 'Bad Request', message: 'communityId and username are required.' }, { status: 400 });
   try {

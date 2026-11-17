@@ -71,3 +71,61 @@ export function notifyCommunityGroupOfMeeting(opts: {
     }
   })();
 }
+
+// ---------------------------------------------------------------------------
+// Membership requests
+// ---------------------------------------------------------------------------
+
+/** Tells the owner someone has asked to join. Fire-and-forget: never throws. */
+export function notifyOwnerOfJoinRequest(opts: {
+  communityId: string;
+  communityName: string;
+  owner: string;
+  requester: string;
+}): void {
+  (async () => {
+    try {
+      const appUrl = process.env.NEXTAUTH_URL ?? '';
+      await send(
+        [toAddress(opts.owner)],
+        `[${opts.communityName}] Membership request from ${opts.requester}`,
+        [
+          `${opts.requester} has asked to join the ${opts.communityName} community.`,
+          '',
+          appUrl
+            ? `Approve or decline: ${appUrl}/communities/${opts.communityId}`
+            : 'Open the community page to approve or decline.',
+        ].join('\n')
+      );
+    } catch (err) {
+      console.error('Join request notification failed:', err);
+    }
+  })();
+}
+
+/** Tells the requester what the owner decided. Fire-and-forget: never throws. */
+export function notifyRequesterOfDecision(opts: {
+  communityId: string;
+  communityName: string;
+  requester: string;
+  approved: boolean;
+}): void {
+  (async () => {
+    try {
+      const appUrl = process.env.NEXTAUTH_URL ?? '';
+      await send(
+        [toAddress(opts.requester)],
+        `[${opts.communityName}] Membership request ${opts.approved ? 'approved' : 'declined'}`,
+        [
+          opts.approved
+            ? `Your request to join the ${opts.communityName} community has been approved.`
+            : `Your request to join the ${opts.communityName} community has been declined.`,
+          '',
+          opts.approved && appUrl ? `Open the community: ${appUrl}/communities/${opts.communityId}` : '',
+        ].join('\n')
+      );
+    } catch (err) {
+      console.error('Join decision notification failed:', err);
+    }
+  })();
+}

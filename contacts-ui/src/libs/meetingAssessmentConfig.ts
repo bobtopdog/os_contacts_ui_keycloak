@@ -21,6 +21,7 @@ export const PURPOSE_OPTIONS: AssessmentOption[] = [
   { code: 'relationship_development', label: 'Relationship development' },
   { code: 'planning',                 label: 'Planning' },
   { code: 'delivery',                 label: 'Delivery' },
+  { code: 'other',                    label: 'Other' },
 ];
 
 export const OUTCOME_OPTIONS: AssessmentOption[] = [

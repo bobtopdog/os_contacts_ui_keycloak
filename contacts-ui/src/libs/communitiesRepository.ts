@@ -30,14 +30,15 @@ interface TagRow {
 // Communities
 // ---------------------------------------------------------------------------
 
-// Returns all communities the user is a member of (or created)
+// Returns all communities the user is a member of (or created), excluding hidden ones
 export async function getUserCommunities(username: string): Promise<Community[]> {
   const rows = await notesQuery<CommunityRow>(
     `SELECT c.community_id, c.name, c.description, c.created_by, c.created_at,
             (SELECT COUNT(*)::text FROM community_members
              WHERE community_id = c.community_id) AS member_count
      FROM communities c
-     WHERE c.community_id IN (
+     WHERE NOT c.hidden
+       AND c.community_id IN (
        SELECT community_id FROM community_members WHERE username = $1
      )
      ORDER BY c.name ASC`,
@@ -145,6 +146,14 @@ export async function addCommunityMember(
     [communityId, newMemberUsername]
   );
   if (rows.length === 0) return null;
+
+  // If they had asked to join, that request is now settled
+  await notesQuery(
+    `UPDATE community_join_requests
+     SET status = 'approved', decided_at = NOW(), decided_by = $3
+     WHERE community_id = $1 AND username = $2 AND status = 'pending'`,
+    [communityId, newMemberUsername, requestingUser]
+  );
 
   return {
     memberId: rows[0].member_id,
