@@ -46,8 +46,8 @@ const ORGS = [
   peopleSearchType: 'organisation',
 }));
 
-const FIRST = ['David', 'Sarah', 'Priya', 'James', 'Aisha', 'Tom', 'Megan', 'Owen', 'Fatima', 'Liam', 'Grace', 'Daniel'];
-const LAST = ['Smith', 'Jones', 'Patel', 'Williams', 'Khan', 'Taylor', 'Davies', 'Evans', 'Ahmed', 'Brown'];
+const FIRST = ['Bob', 'David', 'Sarah', 'Priya', 'James', 'Aisha', 'Tom', 'Megan', 'Owen', 'Fatima', 'Liam', 'Grace', 'Daniel'];
+const LAST = ['Topdog','Smith', 'Jones', 'Patel', 'Williams', 'Khan', 'Taylor', 'Davies', 'Evans', 'Ahmed', 'Brown'];
 const ROLES = ['Head of Policy', 'Senior Analyst', 'Programme Director', 'Private Secretary',
   'Communications Lead', 'Deputy Director', 'Policy Adviser', 'Chief of Staff'];
 

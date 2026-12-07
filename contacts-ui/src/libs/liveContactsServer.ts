@@ -31,13 +31,21 @@ function baseUrl(): string {
 }
 
 async function liveGet<T>(path: string): Promise<T | null> {
-  const token = await getAccessToken();
-  if (!token) throw new LiveAuthError('No Keycloak access token in the session.');
 
+const skipToken =
+  process.env.LIVE_CONTACTS_SKIP_TOKEN === 'true' && process.env.NODE_ENV !== 'production';
+
+const token = skipToken ? 'dev-mock-token' : await getAccessToken();
+if (!token) throw new LiveAuthError('No Keycloak access token in the session.');
+
+  /*   const token = await getAccessToken();
+  if (!token) throw new LiveAuthError('No Keycloak access token in the session.');
+*/
   const res = await fetch(`${baseUrl()}${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     cache: 'no-store',
-  });
+  }); 
+
 
   if (res.status === 401 || res.status === 403) {
     throw new LiveAuthError(`Contacts service refused the token (${res.status}).`);

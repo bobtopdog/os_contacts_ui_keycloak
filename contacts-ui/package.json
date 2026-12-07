@@ -22,7 +22,8 @@
     "db:seed:outcomes":    "node scripts/seed-outcomes.cjs",
     "dev:clean": "rm -rf .next/dev/cache .turbo && next dev",
     "db:migrate:meeting-assessment": "node scripts/migrate-meeting-assessment.cjs",
-    "db:migrate:community-enhancements": "node scripts/migrate-community-enhancements.cjs"
+    "db:migrate:community-enhancements": "node scripts/migrate-community-enhancements.cjs",
+    "mock:contacts": "node scripts/mock-live-contacts.cjs"
   },
   "dependencies": {
     "@mdi/js": "^7.4.47",
